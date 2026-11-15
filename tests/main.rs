@@ -43,6 +43,7 @@ mod kernel_readback;
 mod large_files;
 mod layers_conformance;
 mod layers_kernel;
+mod lz4hc_eof_oracle;
 mod lz4hc_writer;
 mod oracle_android;
 mod oracle_compat;
