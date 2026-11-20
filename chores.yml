@@ -530,7 +530,8 @@ tasks:
       # dump.erofs, and damage fsck.erofs or the kernel refuses. 42 with
       # primitive_inode_kernel.rs: inode evidence against the kernel's stat.
       # 44 with primitive_dir_kernel.rs: directory blocks against ls -ai.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 44'
+      # 46 with primitive_data_kernel.rs: data walks against FIEMAP.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 46'
 
   test:android:
     desc: 'A real Android EROFS image, read against the kernel and fsck.erofs — needs tests/fixtures/download-android-erofs.sh first'
