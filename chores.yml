@@ -532,7 +532,8 @@ tasks:
       # 44 with primitive_dir_kernel.rs: directory blocks against ls -ai.
       # 46 with primitive_data_kernel.rs: data walks against FIEMAP. 48 with
       # primitive_read_kernel.rs: extents read against the kernel's reads.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 48'
+      # 49 with primitive_xattr_kernel.rs: xattrs against the kernel's lists.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 49'
 
   test:android:
     desc: 'A real Android EROFS image, read against the kernel and fsck.erofs — needs tests/fixtures/download-android-erofs.sh first'
