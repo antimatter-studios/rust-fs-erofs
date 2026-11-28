@@ -14,12 +14,12 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, stage_image, MemDev};
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, read_extent, walk_data, DataWalk, ExtentSource,
 };
 use fs_erofs::superblock::Superblock;
-use fs_erofs_test_support::{guest_kernel_read, sha256_hex};
+use fs_erofs_test_support::{fill_image_region, guest_kernel_read, sha256_hex};
 
 fn files() -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = mixed_run_files().into_iter().take(16).collect();
@@ -62,13 +62,13 @@ fn kernel_files(image: &std::path::Path) -> Vec<(String, u64, String)> {
 }
 
 struct Image {
-    source: MemDev,
+    source: fs_core::FileDevice,
     geometry: fs_erofs::primitives::Geometry,
     superblock: Superblock,
 }
 
-fn image(bytes: &[u8]) -> Image {
-    let source = MemDev::new(bytes.to_vec());
+fn image(path: &std::path::Path) -> Image {
+    let source = file_device(path);
     let evidence = inspect_superblock(&source);
     Image {
         geometry: evidence.geometry().expect("geometry"),
@@ -101,7 +101,7 @@ fn every_file_read_extent_by_extent_is_the_file_the_kernel_reads() {
         &["-b4096", "-zlz4hc", "-Efragments,dedupe"][..],
     ] {
         let img = build_with_mkfs_erofs(args, &tree());
-        let image = image(&img.bytes);
+        let image = image(&img.path);
         for (name, nid, kernel) in kernel_files(&img.path) {
             let walk = walk(&image, nid);
             let mut bytes = Vec::new();
@@ -145,7 +145,7 @@ fn every_file_read_extent_by_extent_is_the_file_the_kernel_reads() {
 #[test]
 fn a_destroyed_pcluster_is_missing_and_every_other_extent_reads_as_the_kernel_reads_it() {
     let img = build_with_mkfs_erofs(&["-b4096", "-zlz4"], &tree());
-    let healthy = image(&img.bytes);
+    let healthy = image(&img.path);
     let nids = kernel_files(&img.path);
     let nid = |name: &str| nids.iter().find(|(n, _, _)| n == name).unwrap().1;
     // The first compressed pcluster of f04.bin.
@@ -163,10 +163,9 @@ fn a_destroyed_pcluster_is_missing_and_every_other_extent_reads_as_the_kernel_re
             _ => None,
         })
         .expect("fixture: f04.bin has a compressed pcluster");
-    let mut bytes = img.bytes.clone();
-    bytes[offset as usize..(offset + stored_len) as usize].fill(0xFF);
-    let damaged = image(&bytes);
-    let (path, _guard) = stage_image("pcluster-damage", &bytes);
+    let (path, _guard) = damaged_copy("pcluster-damage", &img.path);
+    fill_image_region(&path, offset, stored_len, 0xFF);
+    let damaged = image(&path);
 
     // Every extent of every file, read by the kernel on its own.
     let mut script = String::from("cd \"$MNT\"\nwhile read -r f start len; do\n");

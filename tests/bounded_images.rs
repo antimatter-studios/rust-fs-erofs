@@ -3,9 +3,9 @@
 //! read a large file whole.
 
 use fs_erofs_test_support::{
-    assert_file_bytes, assert_image_unchanged, copy_sparse_at, first_difference, read_image_region,
-    read_small_file, sha256_file, sha256_hex, snapshot_image, write_image_region, ScratchDir,
-    SMALL_FILE,
+    assert_file_bytes, assert_image_unchanged, copy_sparse_at, fill_image_region, first_difference,
+    image_len, read_image_region, read_small_file, sha256_file, sha256_hex, snapshot_image,
+    truncate_image, write_image_region, ScratchDir, SMALL_FILE,
 };
 
 /// Longer than two buffers, with holes and with data on both sides of each.
@@ -81,4 +81,28 @@ fn a_larger_file_is_not() {
     let path = dir.join("large");
     std::fs::write(&path, vec![0u8; SMALL_FILE as usize + 1]).unwrap();
     read_small_file(&path);
+}
+
+#[test]
+fn a_region_longer_than_a_buffer_is_filled_and_a_cut_keeps_the_head() {
+    let dir = ScratchDir::new("bounded-damage");
+    let path = dir.join("image.img");
+    let mut want = image();
+    std::fs::write(&path, &want).unwrap();
+    let len = (1 << 20) + 3;
+    fill_image_region(&path, 4000, len as u64, 0xFF);
+    want[4000..4000 + len].fill(0xFF);
+    assert_file_bytes(&path, &want, "filled");
+    truncate_image(&path, image_len(&path) / 2);
+    want.truncate(want.len() / 2);
+    assert_file_bytes(&path, &want, "cut");
+}
+
+#[test]
+#[should_panic(expected = "run past")]
+fn a_fill_past_the_end_is_refused() {
+    let dir = ScratchDir::new("bounded-overrun");
+    let path = dir.join("image.img");
+    std::fs::write(&path, [0u8; 16]).unwrap();
+    fill_image_region(&path, 8, 9, 0xFF);
 }

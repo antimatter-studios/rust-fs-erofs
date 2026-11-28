@@ -17,7 +17,7 @@
 //! asks the real `mkfs.erofs`, in the fs-linux-test-harness VM.
 
 mod common;
-use common::{build_with_mkfs_erofs, dir, file, open_image, MemDev};
+use common::{build_with_mkfs_erofs, dir, file, image_device, open_image, MemDev};
 
 use fs_core::BlockRead;
 use fs_erofs::{mkfs, Error, Filesystem};
@@ -122,14 +122,14 @@ fn implemented_bits_still_open_and_read() {
 #[test]
 fn oracle_chunked_opens_and_48bit_is_refused() {
     let chunked = build_with_mkfs_erofs(&["--chunksize=65536"], &tree());
-    let fs = open_bytes(chunked.bytes).expect("a --chunksize image opens");
+    let fs = Filesystem::open(image_device(&chunked.path)).expect("a --chunksize image opens");
     let inode = fs.lookup_path("/hello.txt").expect("lookup");
     let mut buf = vec![0u8; inode.size as usize];
     fs.read_file(&inode, 0, &mut buf).expect("read");
     assert_eq!(buf, b"hello, world\n");
 
     let wide = build_with_mkfs_erofs(&["-E48bit"], &tree());
-    match open_bytes(wide.bytes) {
+    match Filesystem::open(image_device(&wide.path)) {
         Err(Error::BadSuperblock(why)) => assert!(why.contains("48bit"), "{why}"),
         Err(other) => panic!("-E48bit refused for the wrong reason: {other:?}"),
         Ok(_) => panic!("-E48bit opened; this reader does not implement 48-bit addressing"),

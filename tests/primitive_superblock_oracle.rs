@@ -9,7 +9,11 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, stage_image, MemDev};
+use fs_erofs_test_support::{
+    fill_image_region, image_len, read_image_region, truncate_image, write_image_region,
+};
+
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{inspect_superblock, SuperblockEvidence};
 use fs_erofs_test_support::{guest_kernel_read_if_mounted, oracle};
 use std::collections::BTreeMap;
@@ -54,8 +58,8 @@ fn dumped(dump: &BTreeMap<String, String>, key: &str) -> u64 {
         .unwrap_or_else(|_| panic!("dump.erofs -s `{key}` is {value:?}, not a number"))
 }
 
-fn evidence(bytes: &[u8]) -> SuperblockEvidence {
-    inspect_superblock(&MemDev::new(bytes.to_vec()))
+fn evidence(image: &std::path::Path) -> SuperblockEvidence {
+    inspect_superblock(&file_device(image))
 }
 
 /// Every geometry field the evidence states is the one `dump.erofs`
@@ -70,7 +74,7 @@ fn the_superblock_evidence_states_the_geometry_dump_erofs_prints() {
     ] {
         let img = build_with_mkfs_erofs(args, &tree());
         let dump = dump_superblock(&img.path);
-        let evidence = evidence(&img.bytes);
+        let evidence = evidence(&img.path);
         assert!(
             evidence.findings.is_empty(),
             "{args:?}: findings on a healthy image: {:#?}",
@@ -115,25 +119,31 @@ fn the_superblock_evidence_states_the_geometry_dump_erofs_prints() {
 }
 
 /// What is destroyed, the byte the finding must name, and how.
-type Damage = (&'static str, u64, fn(&mut Vec<u8>));
+type Damage = (&'static str, u64, fn(&std::path::Path));
 
 /// One superblock field destroyed per copy: `fsck.erofs` or the kernel
 /// refuses every copy, and the evidence names the field, at its offset.
 #[test]
 fn every_superblock_damage_an_independent_reader_refuses_is_a_finding() {
-    let healthy = build_with_mkfs_erofs(&["-b4096"], &tree()).bytes;
+    let healthy = build_with_mkfs_erofs(&["-b4096"], &tree());
     let damages: [Damage; 4] = [
-        ("magic", 1024, |b| b[1024..1028].fill(0)),
-        ("block size", 1024 + 0x0C, |b| b[1024 + 0x0C] = 30),
+        ("magic", 1024, |p| fill_image_region(p, 1024, 4, 0)),
+        ("block size", 1024 + 0x0C, |p| {
+            write_image_region(p, 1024 + 0x0C, &[30])
+        }),
         // A byte of the volume name: read by nothing but the checksum.
-        ("checksum", 1024, |b| b[1024 + 0x40] ^= 0xFF),
-        ("truncated", 1024 + 0x24, |b| b.truncate(b.len() / 2)),
+        ("checksum", 1024, |p| {
+            let byte = read_image_region(p, 1024 + 0x40, 1)[0];
+            write_image_region(p, 1024 + 0x40, &[byte ^ 0xFF])
+        }),
+        ("truncated", 1024 + 0x24, |p| {
+            truncate_image(p, image_len(p) / 2)
+        }),
     ];
     let mut problems = Vec::new();
     for (what, at, damage) in damages {
-        let mut bytes = healthy.clone();
-        damage(&mut bytes);
-        let (path, _guard) = stage_image("superblock-damage", &bytes);
+        let (path, _guard) = damaged_copy("superblock-damage", &healthy.path);
+        damage(&path);
         let fsck = oracle("fsck.erofs").arg(&path).output();
         if fsck.status.code() == Some(0) {
             let image = path.to_str().expect("utf-8 image path");
@@ -143,7 +153,7 @@ fn every_superblock_damage_an_independent_reader_refuses_is_a_finding() {
                 ));
             }
         }
-        let evidence = evidence(&bytes);
+        let evidence = evidence(&path);
         if !evidence.findings.iter().any(|f| f.offset == at) {
             problems.push(format!(
                 "[{what}] no finding at byte {at}: {:?}",

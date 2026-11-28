@@ -24,10 +24,14 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, open_image, MemDev};
+use common::{
+    build_with_mkfs_erofs, dir, file, image_device, mixed_run_files, open_image_path, MemDev,
+};
 use fs_core::BlockRead;
 use fs_erofs::{mkfs, Filesystem};
-use fs_erofs_test_support::{assert_fsck_clean, mkfs_from_guest_tree, ScratchDir};
+use fs_erofs_test_support::{
+    assert_fsck_clean, mkfs_from_guest_tree, read_image_region, ScratchDir,
+};
 use std::sync::Arc;
 
 /// Walk the FS exhaustively, asserting every regular file is readable
@@ -102,8 +106,8 @@ enum ReadOutcome {
     ReadError(String),
 }
 
-fn try_read_sample(bytes: Vec<u8>) -> ReadOutcome {
-    let dev = common::MemDev::arc(bytes);
+fn try_read_sample(image: &std::path::Path) -> ReadOutcome {
+    let dev = image_device(image);
     let fs = match Filesystem::open(dev) {
         Ok(fs) => fs,
         Err(e) => return ReadOutcome::OpenError(format!("{e:?}")),
@@ -145,7 +149,7 @@ fn oracle_default() {
     // follow -- which it could not while an open, lookup or read error
     // counted as a pass (#55).
     let img = build_with_mkfs_erofs(&[], &sample_tree());
-    let outcome = try_read_sample(img.bytes);
+    let outcome = try_read_sample(&img.path);
     println!("oracle_default: {outcome:?}");
     assert!(
         matches!(outcome, ReadOutcome::Match),
@@ -162,7 +166,7 @@ fn oracle_lz4_explicit() {
     // `-z lz4`, but from a single 1 MiB file at the root, so it never
     // looks a nested path up or reads a zero-length inode.
     let img = build_with_mkfs_erofs(&["-z", "lz4"], &sample_tree());
-    let outcome = try_read_sample(img.bytes);
+    let outcome = try_read_sample(&img.path);
     println!("oracle_lz4_explicit: {outcome:?}");
     assert!(
         matches!(outcome, ReadOutcome::Match),
@@ -177,7 +181,7 @@ fn oracle_lzma() {
     // mkfs.erofs's own block-size default and the whole sample tree,
     // so BIG_PCLUSTER and the directory walk are both in the image.
     let img = build_with_mkfs_erofs(&["-z", "lzma"], &sample_tree());
-    let outcome = try_read_sample(img.bytes);
+    let outcome = try_read_sample(&img.path);
     println!("oracle_lzma: {outcome:?}");
     assert!(
         matches!(outcome, ReadOutcome::Match),
@@ -190,7 +194,7 @@ fn oracle_deflate() {
     // The DEFLATE twin of `oracle_lzma`, and the same relationship to
     // `oracle_deflate_default_round_trip`.
     let img = build_with_mkfs_erofs(&["-z", "deflate"], &sample_tree());
-    let outcome = try_read_sample(img.bytes);
+    let outcome = try_read_sample(&img.path);
     println!("oracle_deflate: {outcome:?}");
     assert!(
         matches!(outcome, ReadOutcome::Match),
@@ -206,7 +210,7 @@ fn oracle_chunked() {
     // two-entry tree; here a 5 KiB chunk spanning more than one block,
     // and a zero-length file, are read too.
     let img = build_with_mkfs_erofs(&["--chunksize=65536"], &sample_tree());
-    let outcome = try_read_sample(img.bytes);
+    let outcome = try_read_sample(&img.path);
     println!("oracle_chunked: {outcome:?}");
     assert!(
         matches!(outcome, ReadOutcome::Match),
@@ -226,7 +230,7 @@ fn oracle_plain_uncompressed() {
     // No compression, no chunking -- the simplest oracle path. Should
     // read cleanly today.
     let img = build_with_mkfs_erofs(&["-E^ztailpacking,^fragments,^dedupe"], &sample_tree());
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     assert_sample_matches(&fs);
 }
 
@@ -235,7 +239,7 @@ fn oracle_plain_uncompressed() {
 #[test]
 fn oracle_superblock_basic() {
     let img = build_with_mkfs_erofs(&["-E^ztailpacking,^fragments,^dedupe"], &sample_tree());
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let sb = fs.superblock();
     assert_eq!(sb.magic, fs_erofs::EROFS_SUPER_MAGIC_V1);
     assert!(sb.block_size() >= 512 && sb.block_size() <= 65536);
@@ -299,7 +303,7 @@ setfattr -n user.unique -v f1only f1.txt"#,
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
-    let fs = common::open_image_path(&img_path);
+    let fs = open_image_path(&img_path);
 
     // f2 and f3 should each carry the shared xattr only.
     for name in ["f2.txt", "f3.txt"] {
@@ -344,7 +348,7 @@ setfattr -n user.dataitem.other -v v2 file.txt"#,
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
-    let fs = common::open_image_path(&img_path);
+    let fs = open_image_path(&img_path);
 
     // Sanity: dictionary should have at least one entry.
     let dict = fs.xattr_prefix_dict().expect("read dict");
@@ -403,7 +407,7 @@ fn oracle_legacy_lz4_multi_lcluster_pcluster_200k() {
         ],
         &tree,
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert!(inode.is_regular_file());
     assert_eq!(inode.size as usize, payload.len());
@@ -440,7 +444,7 @@ fn oracle_legacy_lz4_two_lcluster_pcluster_4k_blocksize() {
         ],
         &tree,
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/m.bin").expect("lookup m.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -470,7 +474,7 @@ fn oracle_legacy_lz4_mid_pcluster_slice() {
         ],
         &tree,
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").unwrap();
     // Read 50 KiB starting 73 KiB in -- straddles multiple lcluster
     // boundaries inside one pcluster.
@@ -505,7 +509,7 @@ fn oracle_legacy_lz4_sentinel_last_lcluster() {
         ],
         &tree,
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     // A LOOKUP THAT FAILS IS A FAILURE. This used to say "mkfs may
     // decide a 5K file isn't worth compressing" and return early, which
     // is the shape #116 removed from six other tests: whether or not the
@@ -554,7 +558,7 @@ fn oracle_compacted_2b_default_lz4() {
         .collect();
     let tree = dir(vec![("big.bin", file(&payload))]);
     let img = build_with_mkfs_erofs(&["-z", "lz4"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert!(inode.is_regular_file());
     assert_eq!(inode.size as usize, payload.len());
@@ -579,7 +583,7 @@ fn oracle_compacted_2b_with_ztailpacking() {
     // it explicitly to keep the test meaningful even if a future build
     // of erofs-utils flips defaults.
     let img = build_with_mkfs_erofs(&["-z", "lz4", "-Eztailpacking"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/m.bin").expect("lookup m.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -602,7 +606,7 @@ fn oracle_compacted_2b_multi_pcluster() {
         .collect();
     let tree = dir(vec![("big.bin", file(&payload))]);
     let img = build_with_mkfs_erofs(&["-z", "lz4"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -627,7 +631,7 @@ fn oracle_compacted_2b_advise_bit_set_4k_blocks() {
         .collect();
     let tree = dir(vec![("big.bin", file(&payload))]);
     let img = build_with_mkfs_erofs(&["-z", "lz4", "-b", "4096"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -888,7 +892,7 @@ fn our_compacted2b_image_compatible_with_kernel_oracle() {
     // -> our reader. This proves both producers land on the same
     // semantic content from the reader's perspective.
     let kernel_img = build_with_mkfs_erofs(&["-z", "lz4"], &dir(vec![("big.bin", file(&payload))]));
-    let fs_b = open_image(kernel_img.bytes);
+    let fs_b = open_image_path(&kernel_img.path);
     let inode_b = fs_b.lookup_path("/big.bin").unwrap();
     assert_eq!(inode_b.size as usize, payload.len());
     let mut buf_b = vec![0u8; payload.len()];
@@ -934,7 +938,7 @@ fn oracle_lzma_default_round_trip() {
         &["-z", "lzma", "-b", "4096"],
         &dir(vec![("big.bin", file(&payload))]),
     );
-    let fs = open_image(kernel_img.bytes);
+    let fs = open_image_path(&kernel_img.path);
     let inode = fs.lookup_path("/big.bin").unwrap();
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -966,7 +970,7 @@ fn oracle_deflate_default_round_trip() {
         &["-z", "deflate", "-b", "4096"],
         &dir(vec![("big.bin", file(&payload))]),
     );
-    let fs = open_image(kernel_img.bytes);
+    let fs = open_image_path(&kernel_img.path);
     let inode = fs.lookup_path("/big.bin").unwrap();
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -1014,7 +1018,7 @@ fn oracle_lzma_big_pcluster_round_trip() {
         &["-z", "lzma", "-b", "4096"],
         &dir(vec![("big.bin", file(&payload))]),
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -1051,7 +1055,7 @@ fn oracle_deflate_big_pcluster_round_trip() {
         &["-z", "deflate", "-b", "4096"],
         &dir(vec![("big.bin", file(&payload))]),
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert_eq!(inode.size as usize, payload.len());
     let mut buf = vec![0u8; payload.len()];
@@ -1087,7 +1091,7 @@ fn oracle_lzma_big_pcluster_mid_slice() {
         &["-z", "lzma", "-b", "4096"],
         &dir(vec![("big.bin", file(&payload))]),
     );
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/big.bin").unwrap();
     // Slice from byte 73 KiB for 50 KiB: deliberately straddles the
     // typical lcluster_size boundary so the reader has to compute the
@@ -1370,7 +1374,7 @@ fn oracle_mixed_runs_compacted_2b_round_trip() {
         .map(|(name, data)| (name.as_str(), file(data)))
         .collect();
     let img = build_with_mkfs_erofs(&["-b4096", "-zlz4hc"], &dir(entries));
-    let fs = Filesystem::open(common::MemDev::arc(img.bytes)).expect("open");
+    let fs = Filesystem::open(image_device(&img.path)).expect("open");
     for (name, want) in &files {
         let inode = fs
             .lookup_path(&format!("/{name}"))
@@ -1403,7 +1407,7 @@ fn oracle_interlaced_fragments_round_trip() {
         &["-b4096", "-zlz4", "-Efragments"][..],
     ] {
         let img = build_with_mkfs_erofs(args, &tree);
-        let dev = common::MemDev::arc(img.bytes);
+        let dev = image_device(&img.path);
         let fs = Filesystem::open(dev.clone()).expect("open");
         let mut interlaced = 0;
         for (name, want) in &files {
@@ -1447,7 +1451,7 @@ fn oracle_uncompressed_ztailpacked_tail_round_trip() {
         &["-b4096", "-zlzma", "-Eztailpacking"][..],
     ] {
         let img = build_with_mkfs_erofs(args, &tree);
-        let fs = Filesystem::open(common::MemDev::arc(img.bytes)).expect("open");
+        let fs = Filesystem::open(image_device(&img.path)).expect("open");
         for (name, want) in &files {
             let inode = fs
                 .lookup_path(&format!("/{name}"))
@@ -1515,7 +1519,7 @@ fn fragments_sample_tree() -> (Vec<(String, Vec<u8>)>, fs_erofs::mkfs::Node<'sta
 fn oracle_fragments_round_trip() {
     let (expected, tree) = fragments_sample_tree();
     let img = build_with_mkfs_erofs(&["-z", "lz4", "-Efragments"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     for (path, want) in &expected {
         let inode = fs
             .lookup_path(path)
@@ -1574,14 +1578,17 @@ fn oracle_lzma_compr_cfgs_round_trip() {
     );
     // Inspect the SB to confirm COMPR_CFGS is actually advertised
     // (so this test is genuinely exercising the cfg-aware path).
-    let feature_incompat =
-        u32::from_le_bytes(img.bytes[1024 + 0x50..1024 + 0x54].try_into().unwrap());
+    let feature_incompat = u32::from_le_bytes(
+        read_image_region(&img.path, 1024 + 0x50, 4)
+            .try_into()
+            .unwrap(),
+    );
     assert!(
         feature_incompat & fs_erofs::EROFS_FEATURE_INCOMPAT_COMPR_CFGS != 0,
         "expected COMPR_CFGS bit set; got feature_incompat=0x{feature_incompat:08X}"
     );
 
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     // The parsed cfgs should expose an LZMA record (at minimum).
     let cfgs = fs.compr_cfgs().expect("COMPR_CFGS parsed");
     assert!(cfgs.lzma.is_some(), "LZMA cfgs record present");
@@ -1671,7 +1678,7 @@ fn wide_fragment_sample_tree() -> (Vec<(String, Vec<u8>)>, fs_erofs::mkfs::Node<
 fn oracle_fragments_wider_than_one_lcluster_round_trip() {
     let (expected, tree) = wide_fragment_sample_tree();
     let img = build_with_mkfs_erofs(&["-z", "lz4", "-Efragments", "-C65536"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     for (path, want) in &expected {
         let inode = fs
             .lookup_path(path)
@@ -1697,7 +1704,7 @@ fn oracle_fragments_wider_than_one_lcluster_round_trip() {
 fn oracle_fragments_with_ztailpacking_combined() {
     let (expected, tree) = fragments_sample_tree();
     let img = build_with_mkfs_erofs(&["-z", "lz4", "-Eztailpacking,fragments"], &tree);
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     for (path, want) in &expected {
         let inode = fs
             .lookup_path(path)
@@ -1819,7 +1826,7 @@ fn oracle_dedupe_round_trip() {
     ] {
         let img = build_with_mkfs_erofs(args, &tree);
         assert_fsck_clean(img.path.to_str().expect("utf-8"), &format!("{args:?}"));
-        let dev = MemDev::arc(img.bytes);
+        let dev = image_device(&img.path);
         let fs = Filesystem::open(dev.clone()).expect("open");
         let got = read_back(&dev, &fs, &files);
         assert!(
@@ -1857,7 +1864,7 @@ fn a_deduplicated_image_mkfs_wrote_wrong_is_refused_not_misread() {
         &["-b4096", "-zlzma", "-Ededupe"][..],
     ] {
         let img = build_with_mkfs_erofs(args, &tree);
-        let dev = MemDev::arc(img.bytes);
+        let dev = image_device(&img.path);
         let fs = Filesystem::open(dev.clone()).expect("open");
         let got = read_back(&dev, &fs, &files);
         assert!(
@@ -1895,7 +1902,7 @@ fn oracle_all_fragments_ztailpacking_refuses_rather_than_misreads() {
         img.path.to_str().expect("utf-8"),
         "all-fragments,ztailpacking",
     );
-    let dev = MemDev::arc(img.bytes);
+    let dev = image_device(&img.path);
     let fs = Filesystem::open(dev.clone()).expect("open");
     let got = read_back(&dev, &fs, &files);
     assert!(
@@ -2064,7 +2071,7 @@ fn a_pcluster_decoding_to_more_than_a_megabyte_still_reads() {
     let tree = dir(vec![("zeros.bin", file(&payload))]);
     let img = build_with_mkfs_erofs(&["-b4096", "-zlz4hc", "-C65536"], &tree);
 
-    let fs = open_image(img.bytes);
+    let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/zeros.bin").expect("lookup");
     assert_eq!(inode.size, payload.len() as u64);
 
