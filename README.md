@@ -385,7 +385,7 @@ not the same as **Missing**, which exists but is not done yet. NTFS has its own 
 - Baseline copy (Supported): Boot regions, FAT, bitmap and root are hashed and kept; changes are explained.
 - File tests (Supported): File formats are walked through the reassembled bytes.
 - Disk Rebuilds (Supported): Disk Rebuilds overlay cluster lists and folder links without touching the disk.
-- Copy out (Limited): Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges.
+- Copy out (Limited): Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges. The driver lacks encoded-extents.
 - Mount block (Supported): macOS is refused a mount of the volume while the app is open.
 
 **FAT12, FAT16, FAT32**
@@ -399,7 +399,7 @@ not the same as **Missing**, which exists but is not done yet. NTFS has its own 
 - Baseline copy (Supported): The boot sector, the reserved sectors, every FAT copy and the root directory are hashed and kept, and a changed copy of a FAT32 table is reported; changes are explained.
 - File tests (Supported): File formats are walked through the reassembled bytes.
 - Disk Rebuilds (Supported): Disk Rebuilds overlay cluster lists and folder links without touching the disk.
-- Copy out (Limited): Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges.
+- Copy out (Limited): Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges. The driver lacks encoded-extents.
 - Mount block (Supported): macOS is refused a mount of the volume while the app is open.
 
 **SquashFS**

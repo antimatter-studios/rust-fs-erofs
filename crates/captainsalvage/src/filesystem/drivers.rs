@@ -10,7 +10,7 @@
 //! driver, so the engine holds one type for any of them.
 
 use super::fat_generic::Overlay;
-use super::generic::{capability_rows, GenericVolume};
+use super::generic::{capability_rows, DerivedCapability, GenericVolume};
 use super::salvage::{FilesystemBoot, Inspected};
 use super::{
     Capability, DriverFacts, FilesystemDetails, FilesystemKind, RecordEntry, SalvageEntry, Support,
@@ -428,6 +428,59 @@ pub fn of_kind(kind: FilesystemKind) -> Option<&'static RegisteredDriver> {
 /// are kept.
 const LISTS_ENTRIES: bool = true;
 
+/// The rows a driver's `Capabilities` give, on a volume that is clean and uses nothing the driver cannot read.
+fn derived_rows(salvage: Capabilities) -> Vec<DerivedCapability> {
+    let support = VolumeSupport {
+        files: true,
+        salvage,
+        unsupported: Vec::new(),
+    };
+    capability_rows(&support, &VolumeHealth::from_findings(Vec::new()))
+}
+
+/// What the exFAT driver's salvage adapter lacks. exFAT and FAT are not in the registry, because the app reads their
+/// volumes with adapters of its own, but their support levels come from their drivers all the same. The adapter says
+/// what it lacks without any geometry, so it is probed on a source with nothing on it.
+pub(super) fn exfat_capabilities() -> Capabilities {
+    fs_exfat::salvage::ExfatSalvage::probe(&Prefix {
+        bytes: Vec::new(),
+        size: 0,
+    })
+    .capabilities()
+}
+
+/// A driver's rows, for a table whose reasons are the app's own.
+pub(super) struct DriverRows(Vec<DerivedCapability>);
+
+impl DriverRows {
+    pub(super) fn new(salvage: Capabilities) -> Self {
+        Self(derived_rows(salvage))
+    }
+
+    /// The row of a feature the driver decides, at the level its capabilities give and no other. `reason` is the app's;
+    /// where the driver lacks something the row needs, that is named after it.
+    pub(super) fn row(&self, feature: &'static str, reason: &'static str) -> Capability {
+        let row = self
+            .0
+            .iter()
+            .find(|row| row.feature == feature)
+            .expect("a feature the driver decides has a derived row");
+        let note = if row.lacks.is_empty() {
+            reason
+        } else {
+            leak(&format!(
+                "{reason} The driver lacks {}.",
+                row.lacks.join(", ")
+            ))
+        };
+        Capability {
+            feature,
+            support: row.support,
+            note,
+        }
+    }
+}
+
 /// The rows of the support table for a driver's filesystem. What the driver decides (open, scan, browse, export,
 /// rebuilds, damage, geometry hypotheses) is derived from what it says it lacks, with a volume that is clean and uses
 /// nothing the driver cannot read. What the app decides, the same for every driver, is written here once.
@@ -436,12 +489,7 @@ pub fn capability_table(kind: FilesystemKind) -> Vec<Capability> {
     let Some(driver) = of_kind(kind) else {
         return Vec::new();
     };
-    let support = VolumeSupport {
-        files: true,
-        salvage: (driver.capabilities)(),
-        unsupported: Vec::new(),
-    };
-    let derived = capability_rows(&support, &VolumeHealth::from_findings(Vec::new()));
+    let derived = derived_rows((driver.capabilities)());
     let row = |feature: &'static str| {
         derived
             .iter()

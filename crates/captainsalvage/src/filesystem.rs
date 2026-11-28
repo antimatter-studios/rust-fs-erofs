@@ -217,37 +217,44 @@ impl FilesystemKind {
         }
     }
 
-    /// What the app does for this filesystem, validated on synthetic images.
+    /// What the app does for this filesystem, validated on synthetic images. For exFAT and FAT the driver's own
+    /// `Capabilities` give the level of every row the driver decides (open, scan, browse, Disk Rebuilds, copy out).
     pub fn capabilities(self) -> Vec<Capability> {
         use Support::{Limited, Missing, Supported};
         match self {
-            Self::Exfat => vec![
-                capability("open", Supported, "Boot sector, FAT and allocation bitmap are read and saved as a baseline."),
-                capability("scan", Supported, "Every cluster is read once for directory entries; resumable."),
-                capability("map", Supported, "Allocation, content, ownership and confidence layers."),
-                capability("browse", Supported, "The folder tree is rebuilt from directory clusters."),
-                capability("preview", Limited, "Bytes are read through the FAT chain, or contiguously where the entry says so. A cluster that cannot be read is marked: the text and byte previews show each of its bytes as ?, and name the range; an image or a film shows it as zeros."),
-                capability("resume", Supported, "A paused or interrupted scan continues from its last saved cluster."),
-                capability("baseline", Supported, "Boot regions, FAT, bitmap and root are hashed and kept; changes are explained."),
-                capability("file_tests", Supported, "File formats are walked through the reassembled bytes."),
-                capability("rebuilds", Supported, "Disk Rebuilds overlay cluster lists and folder links without touching the disk."),
-                capability("export", Limited, "Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges."),
-                capability("mount_block", Supported, "macOS is refused a mount of the volume while the app is open."),
-            ],
+            Self::Exfat => {
+                let exfat = drivers::DriverRows::new(drivers::exfat_capabilities());
+                vec![
+                    exfat.row("open", "Boot sector, FAT and allocation bitmap are read and saved as a baseline."),
+                    exfat.row("scan", "Every cluster is read once for directory entries; resumable."),
+                    capability("map", Supported, "Allocation, content, ownership and confidence layers."),
+                    exfat.row("browse", "The folder tree is rebuilt from directory clusters."),
+                    capability("preview", Limited, "Bytes are read through the FAT chain, or contiguously where the entry says so. A cluster that cannot be read is marked: the text and byte previews show each of its bytes as ?, and name the range; an image or a film shows it as zeros."),
+                    capability("resume", Supported, "A paused or interrupted scan continues from its last saved cluster."),
+                    capability("baseline", Supported, "Boot regions, FAT, bitmap and root are hashed and kept; changes are explained."),
+                    capability("file_tests", Supported, "File formats are walked through the reassembled bytes."),
+                    exfat.row("rebuilds", "Disk Rebuilds overlay cluster lists and folder links without touching the disk."),
+                    exfat.row("export", "Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges."),
+                    capability("mount_block", Supported, "macOS is refused a mount of the volume while the app is open."),
+                ]
+            }
             Self::Squashfs | Self::Ext4 | Self::Erofs => drivers::capability_table(self),
-            Self::Fat12 | Self::Fat16 | Self::Fat32 => vec![
-                capability("open", Supported, "The boot sector, the reserved sectors, the FAT copies and the root directory are read and saved as a baseline. FAT12, FAT16 and FAT32 are told apart by their cluster count. FAT has no allocation bitmap on disk. Checked on synthetic images and by the driver's independent tests, not yet on a real damaged drive. The entries are read through the FAT driver's generic layers adapter, which the driver's own checks cover; the old FAT adapter stays for one release (set SALVAGE_FAT_ADAPTER=legacy) and reads a volume the driver does not open."),
-                capability("scan", Supported, "Every cluster is read once for directory entries, deleted ones included; a deleted entry has lost the first character of its name and its chain is cleared. FAT12 and FAT16 keep a fixed-size root directory that is scanned apart from the data clusters; the FAT32 root is a chain. Resumable. An entry in a cluster that is free in the FAT is deleted, as the driver reads it. A file's clusters are the driver's walk of what its entry claims: its FAT chain, and, for a deleted file, whose chain the FAT cleared, one run from its first cluster, which is a guess and is marked as one (the file is copied whole, from the guess, instead of one cluster). An entry the driver found by its content only, not through a folder that names it, is a weak candidate: marked unchecked, and lone_entry when it is the only entry in its cluster, with half the confidence."),
-                capability("map", Supported, "A cluster is allocated when its FAT entry is not zero, because there is no bitmap to read. Content, ownership and confidence layers."),
-                capability("browse", Supported, "The folder tree is rebuilt from directory clusters and the fixed root of FAT12 and FAT16. A long name is used only when its checksum agrees with its short name."),
-                capability("preview", Limited, "Bytes are read through the FAT chain. A deleted file's chain is cleared, so it is partial unless the person turns on the contiguous-fallback hypothesis, which assumes the clusters after the first follow it. A cluster that cannot be read is marked: the text and byte previews show each of its bytes as ?, and name the range; an image or a film shows it as zeros."),
-                capability("resume", Supported, "A paused or interrupted scan continues from its last saved cluster."),
-                capability("baseline", Supported, "The boot sector, the reserved sectors, every FAT copy and the root directory are hashed and kept, and a changed copy of a FAT32 table is reported; changes are explained."),
-                capability("file_tests", Supported, "File formats are walked through the reassembled bytes."),
-                capability("rebuilds", Supported, "Disk Rebuilds overlay cluster lists and folder links without touching the disk."),
-                capability("export", Limited, "Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges."),
-                capability("mount_block", Supported, "macOS is refused a mount of the volume while the app is open."),
-            ],
+            Self::Fat12 | Self::Fat16 | Self::Fat32 => {
+                let fat = drivers::DriverRows::new(fs_fat32::layers::salvage_capabilities());
+                vec![
+                    fat.row("open", "The boot sector, the reserved sectors, the FAT copies and the root directory are read and saved as a baseline. FAT12, FAT16 and FAT32 are told apart by their cluster count. FAT has no allocation bitmap on disk. Checked on synthetic images and by the driver's independent tests, not yet on a real damaged drive. The entries are read through the FAT driver's generic layers adapter, which the driver's own checks cover; the old FAT adapter stays for one release (set SALVAGE_FAT_ADAPTER=legacy) and reads a volume the driver does not open."),
+                    fat.row("scan", "Every cluster is read once for directory entries, deleted ones included; a deleted entry has lost the first character of its name and its chain is cleared. FAT12 and FAT16 keep a fixed-size root directory that is scanned apart from the data clusters; the FAT32 root is a chain. Resumable. An entry in a cluster that is free in the FAT is deleted, as the driver reads it. A file's clusters are the driver's walk of what its entry claims: its FAT chain, and, for a deleted file, whose chain the FAT cleared, one run from its first cluster, which is a guess and is marked as one (the file is copied whole, from the guess, instead of one cluster). An entry the driver found by its content only, not through a folder that names it, is a weak candidate: marked unchecked, and lone_entry when it is the only entry in its cluster, with half the confidence."),
+                    capability("map", Supported, "A cluster is allocated when its FAT entry is not zero, because there is no bitmap to read. Content, ownership and confidence layers."),
+                    fat.row("browse", "The folder tree is rebuilt from directory clusters and the fixed root of FAT12 and FAT16. A long name is used only when its checksum agrees with its short name."),
+                    capability("preview", Limited, "Bytes are read through the FAT chain. A deleted file's chain is cleared, so it is partial unless the person turns on the contiguous-fallback hypothesis, which assumes the clusters after the first follow it. A cluster that cannot be read is marked: the text and byte previews show each of its bytes as ?, and name the range; an image or a film shows it as zeros."),
+                    capability("resume", Supported, "A paused or interrupted scan continues from its last saved cluster."),
+                    capability("baseline", Supported, "The boot sector, the reserved sectors, every FAT copy and the root directory are hashed and kept, and a changed copy of a FAT32 table is reported; changes are explained."),
+                    capability("file_tests", Supported, "File formats are walked through the reassembled bytes."),
+                    fat.row("rebuilds", "Disk Rebuilds overlay cluster lists and folder links without touching the disk."),
+                    fat.row("export", "Copies are hashed, never overwrite, and record complete or partial status. A cluster that cannot be read is written as zeros, so the file keeps its layout, and the copy is marked partial; the manifest names the unreadable byte ranges."),
+                    capability("mount_block", Supported, "macOS is refused a mount of the volume while the app is open."),
+                ]
+            }
             Self::Ntfs => vec![
                 capability("open", Supported, "The boot sector, $MFT, $Volume, root directory and $Bitmap are read and saved as a baseline, and the baseline says which of them could not be read. A BitLocker volume is refused by name. A volume whose $Bitmap cannot be read still opens, with its allocation unknown, and a $MFT, $Volume or root record that fails its update-sequence check is reported as damage."),
                 capability("scan", Supported, "Every cluster is read for FILE records, so deleted files, old copies of the MFT and files whose folders are gone are found. Resumable."),

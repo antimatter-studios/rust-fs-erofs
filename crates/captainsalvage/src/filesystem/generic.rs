@@ -33,6 +33,9 @@ pub struct DerivedCapability {
     pub feature: &'static str,
     pub support: Support,
     pub note: String,
+    /// The driver's names for what it lacks of this row, which the note names too.
+    #[serde(skip)]
+    pub lacks: Vec<&'static str>,
 }
 
 /// A candidate as the app reads it: the fields every format has, and the driver's own `detail` as data.
@@ -325,6 +328,11 @@ pub fn capability_rows(support: &VolumeSupport, health: &VolumeHealth) -> Vec<De
             feature,
             support,
             note,
+            lacks: if missing_essential.is_empty() {
+                missing_partial
+            } else {
+                missing_essential
+            },
         }
     };
     let mut rows = Vec::new();
@@ -399,6 +407,7 @@ pub fn capability_rows(support: &VolumeSupport, health: &VolumeHealth) -> Vec<De
         if lacks(Feature::GeometryHypotheses) {
             last.support = Support::Missing;
             last.note = "The driver lacks geometry-hypotheses.".to_string();
+            last.lacks = vec![Feature::GeometryHypotheses.name()];
         }
     }
     rows

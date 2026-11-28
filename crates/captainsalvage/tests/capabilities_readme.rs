@@ -121,3 +121,56 @@ fn the_mount_block_of_ntfs_is_limited_for_a_volume_macos_gives_no_uuid() {
         assert!(ntfs.note.contains(said), "{said}: {}", ntfs.note);
     }
 }
+
+/// A source with nothing on it: an exFAT adapter probed on it has no geometry, and says what it lacks all the same.
+struct Nothing;
+
+impl fs_core_layers::BlockRead for Nothing {
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> fs_core_layers::Result<()> {
+        Err(fs_core_layers::Error::OutOfBounds {
+            offset,
+            len: output.len() as u64,
+            size: 0,
+        })
+    }
+    fn size_bytes(&self) -> u64 {
+        0
+    }
+}
+
+#[test]
+fn the_support_exfat_and_fat_report_for_what_the_driver_decides_is_what_its_capabilities_give() {
+    use captainsalvage::filesystem::generic::capability_rows;
+    use fs_core_layers::layers::{Capabilities, SalvageAdapter, VolumeHealth, VolumeSupport};
+
+    let exfat = fs_exfat::salvage::ExfatSalvage::probe(&Nothing);
+    let drivers: [(FilesystemKind, Capabilities); 2] = [
+        (FilesystemKind::Exfat, SalvageAdapter::capabilities(&exfat)),
+        (
+            FilesystemKind::Fat32,
+            fs_fat32::layers::salvage_capabilities(),
+        ),
+    ];
+    for (kind, salvage) in drivers {
+        let table = kind.capabilities();
+        let support = VolumeSupport {
+            files: true,
+            salvage,
+            unsupported: Vec::new(),
+        };
+        let derived = capability_rows(&support, &VolumeHealth::from_findings(Vec::new()));
+        for feature in ["open", "scan", "browse", "rebuilds", "export"] {
+            let row = table.iter().find(|row| row.feature == feature).unwrap();
+            let driver = derived.iter().find(|row| row.feature == feature).unwrap();
+            assert_eq!(row.support, driver.support, "{kind}: {feature}");
+        }
+        // A row the driver limits says what the driver lacks, in the driver's own names, after the app's reason.
+        let export = table.iter().find(|row| row.feature == "export").unwrap();
+        assert!(
+            export.note.starts_with("Copies are hashed")
+                && export.note.ends_with("The driver lacks encoded-extents."),
+            "{kind}: {}",
+            export.note
+        );
+    }
+}
