@@ -157,7 +157,10 @@ fn oracle_every_block_size_verifies_and_damage_is_refused() {
             continue;
         }
         verified.push(bs);
-        let img = build_with_mkfs_erofs(&[&flag], &tree).bytes;
+        let built = build_with_mkfs_erofs(&[&flag], &tree);
+        // Two files of under 10 KiB between them, so the image is small by
+        // construction; the damage edits it in memory.
+        let img = read_small_file(&built.path);
         assert!(has_checksum(&img), "mkfs.erofs {flag} wrote no checksum");
         let fs = open_bytes(img.clone())
             .unwrap_or_else(|e| panic!("mkfs.erofs {flag} image must verify: {e}"));

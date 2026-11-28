@@ -25,9 +25,6 @@ fi
 # path, reads allowed there, and why.
 allowed() {
     case "$1" in
-        # An image built from a node tree already in memory, handed to the
-        # primitive walkers as a slice. To be bounded under #302.
-        tests/common/mod.rs) echo 1 ;;
         # The guest's captured stdout and stderr: command output, not an image.
         tests/support/src/oracle.rs) echo 1 ;;
         *) echo 0 ;;
