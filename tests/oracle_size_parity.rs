@@ -14,6 +14,7 @@ mod common;
 
 use common::{build_with_mkfs_erofs, dir, file};
 use fs_erofs::mkfs::{self, BuildOptions, Compression, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
+use fs_erofs_test_support::image_len;
 
 fn xorshift(state: &mut u64) -> u64 {
     *state ^= *state << 13;
@@ -158,7 +159,7 @@ fn an_lz4hc_image_is_within_two_percent_of_mkfs_erofs() {
         ..BuildOptions::default()
     };
     let ours = mkfs::build_image_with(tree(), 12, options).unwrap();
-    let (ours_len, theirs_len) = (ours.len() as f64, theirs.bytes.len() as f64);
+    let (ours_len, theirs_len) = (ours.len() as f64, image_len(&theirs.path) as f64);
     assert!(
         ours_len <= theirs_len * 1.02,
         "this crate built {ours_len} bytes, mkfs.erofs {theirs_len}: {:+.2}%",

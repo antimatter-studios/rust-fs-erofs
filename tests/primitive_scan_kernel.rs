@@ -9,7 +9,9 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, MemDev};
+use fs_erofs_test_support::{fill_image_region, image_len};
+
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{inspect_superblock, scan_inodes, Geometry};
 use fs_erofs_test_support::guest_kernel_read;
 use std::collections::BTreeMap;
@@ -60,9 +62,9 @@ fn kernel_inodes(image: &std::path::Path) -> BTreeMap<u64, (u32, u64)> {
         .collect()
 }
 
-fn scan(bytes: &[u8], geometry: &Geometry) -> BTreeMap<u64, (u32, u64)> {
+fn scan(image: &std::path::Path, geometry: &Geometry) -> BTreeMap<u64, (u32, u64)> {
     let mut found = BTreeMap::new();
-    let report = scan_inodes(&MemDev::new(bytes.to_vec()), geometry, 0..u64::MAX, |e| {
+    let report = scan_inodes(&file_device(image), geometry, 0..u64::MAX, |e| {
         let inode = e.inode.expect("a candidate decodes");
         found.insert(e.nid, (u32::from(inode.mode), inode.size));
         ControlFlow::Continue(())
@@ -77,10 +79,10 @@ fn every_inode_the_kernel_reaches_is_a_candidate_with_and_without_the_superblock
     for args in [&["-b4096"][..], &["-b4096", "-zlz4", "-Eztailpacking"][..]] {
         let img = build_with_mkfs_erofs(args, &tree());
         let kernel = kernel_inodes(&img.path);
-        let evidence = inspect_superblock(&MemDev::new(img.bytes.clone()));
+        let evidence = inspect_superblock(&file_device(&img.path));
         let geometry = evidence.geometry().expect("geometry");
 
-        let found = scan(&img.bytes, &geometry);
+        let found = scan(&img.path, &geometry);
         for (nid, stat) in &kernel {
             assert_eq!(found.get(nid), Some(stat), "{args:?}: nid {nid}");
         }
@@ -92,15 +94,15 @@ fn every_inode_the_kernel_reaches_is_a_candidate_with_and_without_the_superblock
 
         // The superblock destroyed: block 0 as the metadata area's start,
         // so each inode is found at its byte offset / 32.
-        let mut bytes = img.bytes.clone();
-        bytes[1024..1152].fill(0);
-        assert!(inspect_superblock(&MemDev::new(bytes.clone()))
+        let (image, _guard) = damaged_copy("scan-damage", &img.path);
+        fill_image_region(&image, 1024, 128, 0);
+        assert!(inspect_superblock(&file_device(&image))
             .geometry()
             .is_none());
         let shift = u64::from(geometry.meta_blkaddr) * geometry.block_size / 32;
         let hypothesis =
-            Geometry::hypothesis(4096, 0, 0, bytes.len() as u64).expect("4 KiB hypothesis");
-        let found = scan(&bytes, &hypothesis);
+            Geometry::hypothesis(4096, 0, 0, image_len(&image)).expect("4 KiB hypothesis");
+        let found = scan(&image, &hypothesis);
         for (nid, stat) in &kernel {
             assert_eq!(
                 found.get(&(nid + shift)),
@@ -114,11 +116,11 @@ fn every_inode_the_kernel_reaches_is_a_candidate_with_and_without_the_superblock
 #[test]
 fn a_scan_stopped_and_resumed_finds_what_one_run_finds() {
     let img = build_with_mkfs_erofs(&["-b4096"], &tree());
-    let geometry = inspect_superblock(&MemDev::new(img.bytes.clone()))
+    let geometry = inspect_superblock(&file_device(&img.path))
         .geometry()
         .unwrap();
-    let whole: Vec<u64> = scan(&img.bytes, &geometry).into_keys().collect();
-    let source = MemDev::new(img.bytes.clone());
+    let whole: Vec<u64> = scan(&img.path, &geometry).into_keys().collect();
+    let source = file_device(&img.path);
     let mut resumed = Vec::new();
     let mut start = 0;
     loop {

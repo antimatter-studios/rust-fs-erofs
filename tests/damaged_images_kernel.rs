@@ -22,11 +22,19 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, stage_image, MemDev};
+use common::{
+    build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files, open_image_path,
+    ImageArtifact,
+};
 use fs_erofs::layout::DataLayout;
 use fs_erofs::{Filesystem, Inode, ZMap};
-use fs_erofs_test_support::{assert_fsck_clean, guest_kernel_read_if_mounted, oracle, sha256_hex};
+use fs_erofs_test_support::{
+    assert_fsck_clean, fill_image_region, first_difference, guest_kernel_read_if_mounted,
+    image_len, oracle, sha256_hex, truncate_image,
+};
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
 const BLOCK: u64 = 4096;
 
@@ -114,8 +122,8 @@ done <<'PATHS'
 
 /// This crate's reading of every path, or why it refused to open the
 /// image.
-fn driver_reading(bytes: &[u8]) -> Result<Reading, String> {
-    let fs = Filesystem::open(MemDev::arc(bytes.to_vec())).map_err(|e| e.to_string())?;
+fn driver_reading(image: &Path) -> Result<Reading, String> {
+    let fs = Filesystem::open(Arc::new(file_device(image))).map_err(|e| e.to_string())?;
     let mut reading = Reading::new();
     for path in files().keys() {
         let hash = fs.lookup_path(&format!("/{path}")).ok().and_then(|inode| {
@@ -140,11 +148,13 @@ fn expected() -> Reading {
 /// One damaged copy of `healthy`, judged by the kernel, `fsck.erofs` and
 /// this crate. Returns every way the judgement went wrong, so one run
 /// reports each damaged copy rather than stopping at the first.
-fn judge(what: &str, healthy: &[u8], damage: impl FnOnce(&mut Vec<u8>)) -> Vec<String> {
-    let mut bytes = healthy.to_vec();
-    damage(&mut bytes);
-    assert_ne!(bytes, healthy, "[{what}] the damage changed nothing");
-    let (image, _guard) = stage_image("damaged", &bytes);
+fn judge(what: &str, healthy: &Path, damage: impl FnOnce(&Path)) -> Vec<String> {
+    let (image, _guard) = damaged_copy("damaged", healthy);
+    damage(&image);
+    assert!(
+        first_difference(&image, healthy).is_some(),
+        "[{what}] the damage changed nothing"
+    );
     let mut problems = Vec::new();
 
     // `--extract` with no directory decompresses and checks every file's
@@ -158,7 +168,7 @@ fn judge(what: &str, healthy: &[u8], damage: impl FnOnce(&mut Vec<u8>)) -> Vec<S
     }
 
     let kernel = kernel_reading(&image);
-    let driver = driver_reading(&bytes);
+    let driver = driver_reading(&image);
     match (&kernel, &driver) {
         (Err(_), Err(_)) => {}
         (Err(said), Ok(_)) => problems.push(format!(
@@ -215,7 +225,7 @@ fn judge(what: &str, healthy: &[u8], damage: impl FnOnce(&mut Vec<u8>)) -> Vec<S
 
 /// A healthy image, checked clean by `fsck.erofs` and read in full by
 /// the kernel and this crate, which agree on every file's bytes.
-fn healthy(args: &[&str]) -> Vec<u8> {
+fn healthy(args: &[&str]) -> ImageArtifact {
     let img = build_with_mkfs_erofs(args, &tree());
     let path = img.path.to_str().expect("utf-8 image path");
     assert_fsck_clean(path, &format!("healthy {args:?}"));
@@ -225,12 +235,12 @@ fn healthy(args: &[&str]) -> Vec<u8> {
         kernel, expected,
         "{args:?}: the kernel's reading of the healthy image"
     );
-    let driver = driver_reading(&img.bytes).expect("this crate opens the healthy image");
+    let driver = driver_reading(&img.path).expect("this crate opens the healthy image");
     assert_eq!(
         driver, expected,
         "{args:?}: this crate's reading of the healthy image"
     );
-    img.bytes
+    img
 }
 
 fn inode_at(fs: &Filesystem, path: &str) -> Inode {
@@ -241,9 +251,13 @@ fn inode_at(fs: &Filesystem, path: &str) -> Inode {
 /// Overwrite `len` bytes at `offset` with a pattern no structure decodes:
 /// an impossible inode format, a `nameoff` past every block, an LZ4
 /// token whose literal run never ends.
-fn scribble(bytes: &mut [u8], offset: u64, len: u64) {
-    let (start, end) = (offset as usize, (offset + len) as usize);
-    bytes[start..end].fill(0xFF);
+fn scribble(image: &Path, offset: u64, len: u64) {
+    fill_image_region(image, offset, len, 0xFF);
+}
+
+/// Cut off an image's second half.
+fn halve(image: &Path) {
+    truncate_image(image, image_len(image) / 2);
 }
 
 /// The block holding the first full block of `/wide`'s entries.
@@ -283,7 +297,7 @@ fn file_inode_block(fs: &Filesystem) -> u64 {
 }
 
 /// The first pcluster of `/data/f04.bin`, in an image built compressed.
-fn first_pcluster(fs: &Filesystem, bytes: &[u8]) -> (u64, u64) {
+fn first_pcluster(fs: &Filesystem, image: &Path) -> (u64, u64) {
     let inode = inode_at(fs, "/data/f04.bin");
     assert!(
         matches!(
@@ -293,7 +307,7 @@ fn first_pcluster(fs: &Filesystem, bytes: &[u8]) -> (u64, u64) {
         "fixture: /data/f04.bin is laid out {:?}, not compressed",
         inode.format.layout
     );
-    let dev = MemDev::new(bytes.to_vec());
+    let dev = file_device(image);
     let zmap = ZMap::open(&dev, fs.superblock(), &inode).expect("zmap");
     let mapping = zmap.map(&dev, 0).expect("map offset 0");
     assert!(
@@ -316,25 +330,25 @@ fn first_pcluster(fs: &Filesystem, bytes: &[u8]) -> (u64, u64) {
 #[test]
 fn the_kernel_and_this_crate_read_the_same_files_from_a_damaged_plain_image() {
     let healthy = healthy(&["-b4096"]);
-    let fs = Filesystem::open(MemDev::arc(healthy.clone())).expect("open");
+    let fs = open_image_path(&healthy.path);
     let dir_block = wide_dir_block(&fs);
     let inode_block = file_inode_block(&fs);
 
     let problems = [
-        judge("superblock overwritten", &healthy, |b| {
+        judge("superblock overwritten", &healthy.path, |b| {
             scribble(b, 1024, 128)
         }),
-        judge("one block of /wide's entries overwritten", &healthy, |b| {
-            scribble(b, dir_block, BLOCK)
-        }),
+        judge(
+            "one block of /wide's entries overwritten",
+            &healthy.path,
+            |b| scribble(b, dir_block, BLOCK),
+        ),
         judge(
             "the block holding /data/f20.bin's inode overwritten",
-            &healthy,
+            &healthy.path,
             |b| scribble(b, inode_block, BLOCK),
         ),
-        judge("the image's second half cut off", &healthy, |b| {
-            b.truncate(b.len() / 2)
-        }),
+        judge("the image's second half cut off", &healthy.path, halve),
     ]
     .concat();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -345,18 +359,16 @@ fn the_kernel_and_this_crate_read_the_same_files_from_a_damaged_plain_image() {
 #[test]
 fn the_kernel_and_this_crate_read_the_same_files_from_a_damaged_lz4_image() {
     let healthy = healthy(&["-b4096", "-zlz4"]);
-    let fs = Filesystem::open(MemDev::arc(healthy.clone())).expect("open");
-    let (pcluster, len) = first_pcluster(&fs, &healthy);
+    let fs = open_image_path(&healthy.path);
+    let (pcluster, len) = first_pcluster(&fs, &healthy.path);
 
     let problems = [
         judge(
             "/data/f04.bin's first pcluster overwritten",
-            &healthy,
+            &healthy.path,
             |b| scribble(b, pcluster, len),
         ),
-        judge("the image's second half cut off", &healthy, |b| {
-            b.truncate(b.len() / 2)
-        }),
+        judge("the image's second half cut off", &healthy.path, halve),
     ]
     .concat();
     assert!(problems.is_empty(), "{problems:#?}");

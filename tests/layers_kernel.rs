@@ -15,14 +15,14 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, stage_image, MemDev};
+use common::{
+    build_with_mkfs_erofs, damaged_copy, dir, file, image_device, mixed_run_files, open_image_path,
+};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
 use fs_core::layers::{CandidateKind, FileAPI, OpenVolume, Parent, PrimitiveAPI};
-use fs_core::BlockRead;
 use fs_erofs::layers::ErofsVolume;
-use fs_erofs_test_support::{guest_kernel_read, sha256_hex};
+use fs_erofs_test_support::{fill_image_region, guest_kernel_read, sha256_hex};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 fn tree() -> fs_erofs::mkfs::Node<'static> {
     let files = mixed_run_files();
@@ -89,9 +89,8 @@ done"#,
         .collect()
 }
 
-fn open(bytes: &[u8]) -> ErofsVolume {
-    let source: Arc<dyn BlockRead> = MemDev::arc(bytes.to_vec());
-    ErofsVolume::open(source).expect("open")
+fn open(image: &std::path::Path) -> ErofsVolume {
+    ErofsVolume::open(image_device(image)).expect("open")
 }
 
 const SHAPES: [&[&str]; 4] = [
@@ -124,7 +123,7 @@ fn the_layers_read_mkfs_erofs_images_as_the_kernel_reads_them() {
     for args in SHAPES {
         let img = build_with_mkfs_erofs(args, &built);
         let kernel = kernel_walk(&img.path);
-        let volume = open(&img.bytes);
+        let volume = open(&img.path);
 
         // check_healthy, expecting what the kernel reads.
         let mut expected = Vec::new();
@@ -208,16 +207,14 @@ fn the_layers_read_mkfs_erofs_images_as_the_kernel_reads_them() {
 fn a_damaged_mkfs_erofs_image_passes_the_damaged_checks_and_names_its_damage() {
     let img = build_with_mkfs_erofs(&["-b4096"], &tree());
     let kernel = kernel_walk(&img.path);
-    let volume = open(&img.bytes);
-    let wide = fs_erofs::Filesystem::open(MemDev::arc(img.bytes.clone()))
-        .unwrap()
+    let volume = open(&img.path);
+    let wide = open_image_path(&img.path)
         .read_inode(kernel["/wide"].0)
         .unwrap();
     let block = u64::from(wide.raw_u) * 4096;
     drop(volume);
-    let mut bytes = img.bytes.clone();
-    bytes[block as usize..block as usize + 4096].fill(0xFF);
-    let (image, _guard) = stage_image("layers-damage", &bytes);
+    let (image, _guard) = damaged_copy("layers-damage", &img.path);
+    fill_image_region(&image, block, 4096, 0xFF);
     // The kernel still mounts it and reads the files outside the block.
     let damaged_walk = guest_kernel_read(
         image.to_str().unwrap(),
@@ -231,8 +228,7 @@ fn a_damaged_mkfs_erofs_image_passes_the_damaged_checks_and_names_its_damage() {
         Some("OK")
     );
 
-    let source: Arc<dyn BlockRead> = MemDev::arc(bytes);
-    let volume = ErofsVolume::open_for_salvage(source).expect("salvage open");
+    let volume = ErofsVolume::open_for_salvage(image_device(&image)).expect("salvage open");
     let report = check_damaged(&volume, &Limits::default());
     assert!(report.passed(), "{report}");
     let mut damage = Vec::new();

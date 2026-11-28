@@ -96,6 +96,47 @@ pub fn write_image_region(path: impl AsRef<Path>, offset: u64, bytes: &[u8]) {
         .unwrap_or_else(|e| panic!("write at {offset} of {}: {e}", path.display()));
 }
 
+/// How many bytes an image holds.
+#[track_caller]
+pub fn image_len(path: impl AsRef<Path>) -> u64 {
+    let path = path.as_ref();
+    length(&open(path), path)
+}
+
+/// Set `len` bytes of an image from `offset` to `byte`, through one buffer.
+/// A region that runs past the image fails rather than growing it.
+#[track_caller]
+pub fn fill_image_region(path: impl AsRef<Path>, offset: u64, len: u64, byte: u8) {
+    let path = path.as_ref();
+    let total = image_len(path);
+    assert!(
+        offset.checked_add(len).is_some_and(|end| end <= total),
+        "{len} bytes at {offset} run past the {total} of {}",
+        path.display()
+    );
+    let buffer = vec![byte; len.min(CHUNK as u64) as usize];
+    let mut done = 0;
+    while done < len {
+        let part = (len - done).min(buffer.len() as u64) as usize;
+        write_image_region(path, offset + done, &buffer[..part]);
+        done += part as u64;
+    }
+}
+
+/// Cut an image to its first `len` bytes. It never grows one.
+#[track_caller]
+pub fn truncate_image(path: impl AsRef<Path>, len: u64) {
+    let path = path.as_ref();
+    let total = image_len(path);
+    assert!(
+        len <= total,
+        "cutting {} to {len} bytes would grow its {total}",
+        path.display()
+    );
+    let file = written(fs::OpenOptions::new().write(true).open(path), path);
+    written(file.set_len(len), path);
+}
+
 /// What writing the file at `path` answered, or the test's failure naming it.
 #[track_caller]
 fn written<T>(result: std::io::Result<T>, path: &Path) -> T {

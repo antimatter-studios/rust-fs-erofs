@@ -10,11 +10,11 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, stage_image, MemDev};
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, walk_data, DataWalk, ExtentSource, WalkEnd,
 };
-use fs_erofs_test_support::guest_kernel_read;
+use fs_erofs_test_support::{guest_kernel_read, write_image_region};
 
 fn files() -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = mixed_run_files().into_iter().take(12).collect();
@@ -90,8 +90,8 @@ fn kernel_extents(image: &std::path::Path) -> Vec<(String, u64, Vec<KernelExtent
     result
 }
 
-fn walk(bytes: &[u8], nid: u64) -> DataWalk {
-    let source = MemDev::new(bytes.to_vec());
+fn walk(image: &std::path::Path, nid: u64) -> DataWalk {
+    let source = file_device(image);
     let evidence = inspect_superblock(&source);
     let geometry = evidence.geometry().expect("geometry");
     let inode = inspect_inode(&source, &geometry, nid).inode.expect("inode");
@@ -129,7 +129,7 @@ fn every_extent_the_kernel_reports_is_where_the_walk_puts_it() {
             .map(|(n, d)| (n, d.len() as u64))
             .collect();
         for (name, nid, extents) in kernel_extents(&img.path) {
-            let walk = walk(&img.bytes, nid);
+            let walk = walk(&img.path, nid);
             let covered: u64 = walk.extents.iter().map(|e| e.len).sum();
             if walk.end != WalkEnd::Complete || covered != sizes[&name] {
                 problems.push(format!(
@@ -184,12 +184,11 @@ fn a_block_address_past_the_source_breaks_the_walk_where_the_kernel_cannot_read(
         .find(|(name, _, _)| name == "plain.bin")
         .expect("plain.bin")
         .1;
-    let source = MemDev::new(img.bytes.clone());
+    let source = file_device(&img.path);
     let geometry = inspect_superblock(&source).geometry().unwrap();
     let at = geometry.inode_offset(nid) as usize;
-    let mut bytes = img.bytes.clone();
-    bytes[at + 0x10..at + 0x14].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
-    let (image, _guard) = stage_image("data-damage", &bytes);
+    let (image, _guard) = damaged_copy("data-damage", &img.path);
+    write_image_region(&image, at as u64 + 0x10, &0x00FF_FFFFu32.to_le_bytes());
     let out = guest_kernel_read(
         image.to_str().unwrap(),
         "if cat \"$MNT/plain.bin\" > /dev/null 2>&1; then echo READ; else echo ERR; fi",
@@ -199,7 +198,7 @@ fn a_block_address_past_the_source_breaks_the_walk_where_the_kernel_cannot_read(
         "ERR",
         "the kernel reads it"
     );
-    let walk = walk(&bytes, nid);
+    let walk = walk(&image, nid);
     assert!(
         matches!(walk.end, WalkEnd::Broken(_)) && walk.extents.is_empty(),
         "{walk:?}"

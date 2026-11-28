@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files};
+use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, ImageArtifact};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::{fixture, guest_kernel_refusal, guest_kernel_report, sha256_hex};
 
@@ -251,7 +251,7 @@ fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
 /// Build `mixed_run_files` with `mkfs.erofs <args>` in the guest, mount
 /// it, and return the files the kernel reads differently from the bytes
 /// they were built from, the number it read right, and the image.
-fn kernel_misreads(args: &[&str]) -> (Vec<String>, usize, Vec<u8>) {
+fn kernel_misreads(args: &[&str]) -> (Vec<String>, usize, ImageArtifact) {
     let files = mixed_run_files();
     let entries: Vec<(&str, mkfs::Node)> = files
         .iter()
@@ -269,7 +269,7 @@ fn kernel_misreads(args: &[&str]) -> (Vec<String>, usize, Vec<u8>) {
             None => wrong.push(format!("{name} (not in the mounted tree)")),
         }
     }
-    (wrong, read, img.bytes)
+    (wrong, read, img)
 }
 
 /// The kernel reads a deduplicated image as the tree it was built from
@@ -314,7 +314,7 @@ fn the_kernel_reads_a_deduplicated_image_as_its_source() {
 fn the_kernel_misreads_exactly_the_files_this_crate_refuses() {
     let (kernel_wrong, _, image) =
         kernel_misreads(&["-b4096", "-zlz4hc", "-Eall-fragments,ztailpacking"]);
-    let fs = common::open_image(image);
+    let fs = common::open_image_path(&image.path);
     let mut refused = Vec::new();
     for (name, data) in mixed_run_files() {
         let inode = fs.lookup_path(&format!("/{name}")).expect("lookup");
