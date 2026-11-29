@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>EROFS features</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      background-color: #1a1a1a;
+      border: none;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+</head>
+<body>
+<h1 id="features">Features</h1>
+<p>What this driver does today, what it refuses, and what is coming.
+<strong>Every pull request that adds, fixes, refuses or removes
+behaviour adds its row to <a
+href="https://github.com/antimatter-studios/rust-fs-erofs/blob/1727d1cb93bacd5e211594c7e503b0db7a8dd4f5/features.d/README.md"><code>features.d/</code></a>,
+in the same pull request</strong>, and the next release writes it here
+(AGENTS.md). The reasoning behind each change is in <a
+href="https://github.com/antimatter-studios/rust-fs-erofs/blob/1727d1cb93bacd5e211594c7e503b0db7a8dd4f5/CHANGELOG.md">CHANGELOG.md</a>.</p>
+<p><strong>Since</strong> is the release a row's current state shipped
+in, with the issue or pull request the changelog cites for it. Work
+merged after the last release is <strong>Unreleased (#N)</strong> in its
+<code>features.d/</code> fragment until the next one.
+<strong>Tracking</strong> names the issue for anything not finished.</p>
+<p>EROFS is read-only by format: there is no journal, no allocator and
+no way to rewrite an image in place. This crate reads images and builds
+new ones; it never changes an existing one.</p>
+<p>States:</p>
+<ul>
+<li><strong>Supported</strong>: works, and is checked against
+erofs-utils or the Linux kernel in the harness VM.</li>
+<li><strong>Experimental</strong>: works in every test, but is new.</li>
+<li><strong>Partial</strong>: works for part of the case, and the row
+says which part.</li>
+<li><strong>Refused</strong>: recognised and refused by name, rather
+than misread.</li>
+<li><strong>Not supported</strong>: neither read nor refused by
+name.</li>
+<li><strong>Upcoming</strong>: an open issue with a plan.</li>
+<li><strong>Unobservable</strong>: no tool makes an image that shows it,
+so it cannot be tested against anything.</li>
+<li><strong>Removed</strong>: worked in an earlier release and no longer
+does. <strong>Since</strong> is the release it went away in, and the row
+says why and which releases had it.</li>
+</ul>
+<p><strong>A row is never deleted.</strong> A feature that goes away
+keeps its row, in the <strong>Removed</strong> state, so the page still
+answers why it is missing. A row that vanished would look exactly like a
+feature that was never there, and would hide a removal that was really a
+regression to fix.</p>
+<h2 id="reading">Reading</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Feature</th>
+<th>State</th>
+<th>Since</th>
+<th>Tracking</th>
+<th>Checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Superblock, with its CRC32C verified at open</td>
+<td>Supported</td>
+<td>0.1.1; checksum 0.2.0 (#52)</td>
+<td></td>
+<td><code>superblock_checksum.rs</code>,
+<code>oracle_compat.rs</code></td>
+</tr>
+<tr class="even">
+<td>Compact (32-byte) and extended (64-byte) inodes</td>
+<td>Supported; a compact inode's mtime is the build time</td>
+<td>0.1.1; mtime 0.6.0 (#252)</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code>,
+<code>mkfs::tests::mtime_is_build_time_makes_every_inode_compact_with_that_mtime</code></td>
+</tr>
+<tr class="odd">
+<td>Layouts: <code>FLAT_PLAIN</code>, <code>FLAT_INLINE</code>,
+chunk-based with sparse holes</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="even">
+<td>Compressed layout, legacy and compacted-2B indexes</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Compacted-1B index</td>
+<td>Unobservable: no published producer</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Codecs: LZ4, LZMA, DEFLATE</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>kernel_readback.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Codec: ZSTD</td>
+<td>Supported</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>zstd_image.rs</code></td>
+</tr>
+<tr class="even">
+<td>Big pclusters, fragments, interlaced pclusters, multi-lcluster
+spans</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Inline pclusters (ztailpacking)</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="even">
+<td>The file in an <code>-Eall-fragments,ztailpacking</code> inline
+tail</td>
+<td>Refused: erofs-utils 1.9.1 writes it in a shape the format cannot
+read; the rest of the image reads</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Deduplicated images (<code>-Ededupe</code>,
+<code>-Efragments,dedupe</code>)</td>
+<td>Supported</td>
+<td>0.3.0 (#125)</td>
+<td></td>
+<td><code>fixture_matrix.rs</code>, <code>oracle_compat.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>-Ededupe</code> without fragments, from erofs-utils 1.9.1</td>
+<td>Partial: lookups of the inodes that mkfs never wrote fail; nothing
+reads as another file's bytes</td>
+<td>0.3.0 (#125)</td>
+<td></td>
+<td><code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>HEAD2</code> second-algorithm dispatch,
+<code>COMPR_CFGS</code> blob</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code></td>
+</tr>
+<tr class="even">
+<td>Zero padding decided by the superblock's bit</td>
+<td>Supported</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>zero_padding_wiring.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Multi-device images (device-id routing)</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code></td>
+</tr>
+<tr class="even">
+<td>Extended attributes, inline and shared; the custom prefix
+dictionary</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_compat.rs</code>, <code>fixture_matrix.rs</code></td>
+</tr>
+<tr class="odd">
+<td>POSIX ACLs, access and default</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>acl_oracle.rs</code></td>
+</tr>
+<tr class="even">
+<td>Symlinks, with loop protection at 40 hops</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>capi_read.rs</code>, <code>src/fs.rs</code> unit tests</td>
+</tr>
+<tr class="odd">
+<td>Special files: character and block devices, FIFOs, sockets</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>round_trip.rs</code>, <code>capi_dir.rs</code></td>
+</tr>
+<tr class="even">
+<td>Hard links: link counts and inode identity</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>hardlink_oracle.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Hash-sorted directories; one name resolved without decoding the
+directory</td>
+<td>Supported; found by bisecting on each block's first name, as the
+kernel does, so a damaged block loses only its own names</td>
+<td>0.1.1; lookup cost 0.2.0; bisection Unreleased (#315)</td>
+<td></td>
+<td><code>lookup_allocations.rs</code>,
+<code>damaged_images_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td>A nonzero <code>dirblkbits</code></td>
+<td>Refused</td>
+<td>0.2.0 (#58)</td>
+<td></td>
+<td><code>dirblkbits.rs</code></td>
+</tr>
+<tr class="odd">
+<td>48-bit block addressing (<code>-E48bit</code>) and the metabox
+(<code>-m</code>)</td>
+<td>Refused by name</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>incompat_gate.rs</code>,
+<code>feature_bits_oracle.rs</code></td>
+</tr>
+<tr class="even">
+<td>Any other unknown incompatible feature bit</td>
+<td>Refused</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>incompat_gate.rs</code></td>
+</tr>
+<tr class="odd">
+<td>A damaged image</td>
+<td>Refused, as the kernel refuses it</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>kernel_readback.rs</code>,
+<code>oracle_verdicts.rs</code></td>
+</tr>
+<tr class="even">
+<td>Decompressed-pcluster cache; file data kept out of the metadata
+cache</td>
+<td>Supported</td>
+<td>0.1.1; separate caches 0.2.0 (#69)</td>
+<td></td>
+<td><code>data_bypasses_metadata_cache.rs</code>,
+<code>read_path_cost.rs</code></td>
+</tr>
+<tr class="odd">
+<td>A real Android <code>system.img</code></td>
+<td>Supported</td>
+<td>0.3.1</td>
+<td></td>
+<td><code>oracle_android.rs</code></td>
+</tr>
+<tr class="even">
+<td>Fuzzed decoders</td>
+<td>Supported</td>
+<td>0.2.0</td>
+<td></td>
+<td><code>fuzz_decoders.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Verified boot / dm-verity hash trees</td>
+<td>Not supported: a layer above EROFS</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Damaged images: a file's data mapped to its source extents (plain,
+inline, holes, pclusters, fragments), stopping where the map breaks</td>
+<td>Experimental</td>
+<td>Unreleased (#319)</td>
+<td>#311</td>
+<td><code>primitive_data_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Damaged images: directory blocks read as evidence, each sound entry
+kept, each fault reported</td>
+<td>Experimental</td>
+<td>Unreleased (#318)</td>
+<td>#311</td>
+<td><code>primitive_dir_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td>Damaged images: candidate inodes found by scanning the metadata
+area, resumable, with or without the superblock</td>
+<td>Experimental</td>
+<td>Unreleased (#322)</td>
+<td>#311</td>
+<td><code>primitive_scan_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Damaged images: an inode read as evidence (raw bytes, fields,
+findings), compact or extended</td>
+<td>Experimental</td>
+<td>Unreleased (#317)</td>
+<td>#311</td>
+<td><code>primitive_inode_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td>Damaged images: a file read extent by extent, each pcluster decoded
+on its own, so one destroyed pcluster loses only its own bytes</td>
+<td>Experimental</td>
+<td>Unreleased (#320)</td>
+<td>#311</td>
+<td><code>primitive_read_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Damaged images: the superblock read as evidence (raw bytes, fields,
+checksum, findings) and a geometry hypothesis when it is destroyed</td>
+<td>Experimental</td>
+<td>Unreleased (#316)</td>
+<td>#311</td>
+<td><code>primitive_superblock_oracle.rs</code></td>
+</tr>
+<tr class="even">
+<td>Damaged images: extended attributes read as evidence, inline up to
+the first bad entry and each shared one on its own</td>
+<td>Experimental</td>
+<td>Unreleased (#321)</td>
+<td>#311</td>
+<td><code>primitive_xattr_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Damaged images: the files the kernel reads are read with its bytes,
+the ones it cannot are refused</td>
+<td>Supported for a destroyed superblock, directory block, inode block
+or compressed pcluster, and a truncated image</td>
+<td>Unreleased (#315)</td>
+<td>#311</td>
+<td><code>damaged_images_kernel.rs</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="building-an-image">Building an image</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Feature</th>
+<th>State</th>
+<th>Since</th>
+<th>Tracking</th>
+<th>Checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Library builder (<code>mkfs::build_image_with</code>):
+<code>FLAT_PLAIN</code>, <code>FLAT_INLINE</code>, chunk-based; compact
+and extended inodes</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_writer.rs</code>, <code>round_trip.rs</code></td>
+</tr>
+<tr class="even">
+<td>Library builder compression: LZ4, LZMA, DEFLATE, legacy and
+compacted-2B indexes, ztailpacking, multi-lcluster pclusters</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_writer.rs</code>, <code>round_trip.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder: inline xattrs, POSIX ACLs, the prefix dictionary,
+<code>COMPR_CFGS</code></td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_writer.rs</code></td>
+</tr>
+<tr class="even">
+<td>Library builder: symlinks, special files, hash-sorted directories,
+accurate <code>nlink</code></td>
+<td>Supported; "." and ".." sorted among the names since 0.6.0
+(#258)</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>oracle_writer.rs</code>, <code>round_trip.rs</code>,
+<code>kernel_readback.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Byte-deterministic output</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>lz4hc_writer.rs</code>
+(<code>the_same_tree_compresses_to_the_same_bytes</code>,
+<code>any_thread_count_builds_the_same_bytes</code>)</td>
+</tr>
+<tr class="even">
+<td>ZSTD compression on write</td>
+<td>Not supported</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>More than one codec in one image (<code>HEAD2</code> on write)</td>
+<td>Not supported</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Multi-device images on write</td>
+<td>Not supported: the reference <code>--blobdev</code> is broken in
+1.9</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>mkfs.erofs</code> tool: an image of a directory, any block
+size, uncompressed or <code>-z lz4</code> /
+<code>-z lz4hc[,level]</code></td>
+<td>Supported; compression since this change</td>
+<td>Unreleased (#338)</td>
+<td>#306</td>
+<td><code>cli.rs</code>, <code>cli_mkfs_oracle.rs</code>,
+<code>cli_mkfs_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>mkfs.erofs</code> tool: symlinks, FIFOs, sockets, device
+nodes, and a hardlinked file as one inode</td>
+<td>Supported; on Windows special files are left out and hardlinked
+names are copied</td>
+<td>Unreleased (#338)</td>
+<td>#306</td>
+<td><code>cli.rs</code>, <code>cli_mkfs_oracle.rs</code>,
+<code>cli_mkfs_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>mkfs.erofs --label</code></td>
+<td>Refused (exit 3) until the builder takes a volume name</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>cli.rs</code></td>
+</tr>
+<tr class="even">
+<td>Changing an existing image</td>
+<td>Not supported: read-only by format</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Library builder: an LZ4HC image within 2% of
+<code>mkfs.erofs -zlz4hc,12 -C 32768</code>, inodes with inline tails
+packed into the room earlier metadata blocks left</td>
+<td>Supported</td>
+<td>0.6.0 (#259)</td>
+<td></td>
+<td><code>oracle_size_parity.rs</code>,
+<code>inline_tails.rs</code></td>
+</tr>
+<tr class="even">
+<td>Library builder: file contents that borrow
+(<code>Content&lt;'a&gt;</code>, <code>Node&lt;'a&gt;</code>), not
+<code>'static</code></td>
+<td>Supported</td>
+<td>0.6.0 (#263)</td>
+<td></td>
+<td><code>streaming_writer.rs</code>, <code>oracle_writer.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder: an xattr from its full name
+(<code>XattrSpec::from_full_name</code>), unknown prefixes refused</td>
+<td>Supported</td>
+<td>0.6.0 (#263)</td>
+<td></td>
+<td><code>mkfs::tests::a_full_name_converts_back_to_the_index_and_name_it_resolved_from</code></td>
+</tr>
+<tr class="even">
+<td>Library builder: hard links (<code>Node::HardLink</code>), each
+inode's <code>nlink</code> counting its names</td>
+<td>Supported</td>
+<td>0.6.0 (#253)</td>
+<td></td>
+<td><code>mkfs::tests::hard_links_name_one_inode_and_count_every_name</code>,
+<code>hardlink_oracle.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder: inline tails (<code>FLAT_INLINE</code>) for
+directories, symlinks and uncompressed files of any size</td>
+<td>Supported</td>
+<td>0.6.0 (#257)</td>
+<td></td>
+<td><code>inline_tails.rs</code>, <code>oracle_writer.rs</code></td>
+</tr>
+<tr class="even">
+<td>Library builder: LZ4HC compression into big pclusters
+(<code>BuildOptions::compression</code>, as
+<code>-zlz4hc,12 -C 32768</code>), stored blocks and stored files where
+compression saves nothing</td>
+<td>Supported</td>
+<td>0.6.0 (#256)</td>
+<td></td>
+<td><code>lz4hc_writer.rs</code>, <code>streaming_memory.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder: big pclusters in the compacted index</td>
+<td>Not supported: big pclusters use the legacy index</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Library builder: parallel compression
+(<code>BuildOptions::threads</code>), the same bytes on any number of
+threads</td>
+<td>Supported</td>
+<td>0.6.0 (#262)</td>
+<td></td>
+<td><code>lz4hc_writer.rs</code>, <code>streaming_memory.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder: superblock UUID and build time; every mtime the
+build time (<code>-T</code>), with compact inodes</td>
+<td>Supported</td>
+<td>0.6.0 (#252)</td>
+<td></td>
+<td><code>mkfs::tests::the_superblock_carries_the_requested_uuid_and_build_time</code>,
+<code>oracle_writer.rs</code></td>
+</tr>
+<tr class="even">
+<td>Library builder: shared xattrs for values two or more inodes carry
+(<code>share_xattrs</code>)</td>
+<td>Supported</td>
+<td>0.6.0 (#254)</td>
+<td></td>
+<td><code>mkfs::tests::repeated_xattrs_are_shared_and_every_inode_reads_its_own_set</code>,
+<code>oracle_writer.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Library builder streaming: content from readers
+(<code>Node::StreamedFile</code>), the image to a
+<code>Write + Seek</code> sink (<code>build_image_to</code>), memory
+bounded by metadata</td>
+<td>Supported</td>
+<td>0.6.0 (#255)</td>
+<td></td>
+<td><code>streaming_writer.rs</code>, <code>streaming_memory.rs</code>,
+<code>oracle_writer.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>mkfs.erofs</code> tool: names and symlink targets that are not
+UTF-8</td>
+<td>Partial: left out and named in the report's <code>skipped</code>
+list</td>
+<td>0.3.0</td>
+<td>#306</td>
+<td><code>cli.rs</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="interfaces">Interfaces</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Feature</th>
+<th>State</th>
+<th>Since</th>
+<th>Tracking</th>
+<th>Checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>C ABI: mount (path, callbacks, fs_core device), volume info, stat,
+directory iterator, read, readlink, xattrs</td>
+<td>Supported</td>
+<td>0.1.1</td>
+<td></td>
+<td><code>capi_basic.rs</code>, <code>capi_dir.rs</code>,
+<code>capi_read.rs</code></td>
+</tr>
+<tr class="even">
+<td>C ABI readlink returns the target's length</td>
+<td>Supported</td>
+<td>0.2.0 (#138)</td>
+<td></td>
+<td><code>capi_read.rs</code></td>
+</tr>
+<tr class="odd">
+<td>C ABI paths as bytes, not UTF-8</td>
+<td>Supported</td>
+<td>0.3.0 (#148)</td>
+<td></td>
+<td><code>capi_read.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code> <code>ls</code>, <code>read</code>,
+<code>get</code>/<code>info</code> (<code>--features cli</code>)</td>
+<td>Supported</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>cli_fs.rs</code>, <code>cli_fs_oracle.rs</code>,
+<code>cli_fs_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs</code> <code>write</code>, <code>mkdir</code>,
+<code>set</code>, <code>resize</code></td>
+<td>Refused: "EROFS is read-only" (exit 3)</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>tests/cli/test-fs.sh</code></td>
+</tr>
+<tr class="even">
+<td><code>rust-fs-erofs doctor</code>, man pages, shell completions</td>
+<td>Supported</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>cli_dispatch.rs</code>, <code>cli_docs.rs</code></td>
+</tr>
+<tr class="odd">
+<td>Release tarballs: darwin-arm64, linux-x86_64</td>
+<td>Supported</td>
+<td>0.3.0</td>
+<td></td>
+<td><code>release_attestation.rs</code></td>
+</tr>
+<tr class="even">
+<td>Release zips for Windows: windows-x86_64, windows-arm64, each dotted
+name a copy of <code>rust-fs-erofs.exe</code></td>
+<td>Supported</td>
+<td>0.4.1 (#185)</td>
+<td></td>
+<td><code>release_attestation.rs</code></td>
+</tr>
+<tr class="odd">
+<td>The tools tested on Windows, from the release zip
+(<code>cli-windows</code> job)</td>
+<td>Supported</td>
+<td>0.4.1 (#185)</td>
+<td></td>
+<td><code>tests/cli/test-*.sh</code></td>
+</tr>
+<tr class="even">
+<td>The tools published to winget</td>
+<td>Upcoming: the release job submits each version, but the package is
+not registered with winget yet</td>
+<td></td>
+<td>#281</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs</code> <code>export PATH DEST</code></td>
+<td>Supported: bounded single-file transfer, SHA-256, stdout,
+replacement refusal and atomic publication; directories, symlinks and
+special files refused</td>
+<td>0.5.0 (#226)</td>
+<td>#224</td>
+<td><code>cli_export_kernel.rs</code>, <code>cli_docs.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code> recursive export</td>
+<td>Supported: shared TreeSource traversal, per-item reports, depth
+bound, directory merging and existing-file refusal; symlinks require
+<code>--preserve=links</code> and special files are skipped</td>
+<td>0.5.0 (#237)</td>
+<td>#232</td>
+<td><code>cli_export_tree_kernel.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs</code> recursive export policy regression
+coverage</td>
+<td>Supported: exact depth bounds, directory merging, replacement
+refusal, image offsets and unchanged single-file commands, against the
+kernel</td>
+<td>0.5.0 (#242)</td>
+<td></td>
+<td><code>cli_export_tree_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code>
+<code>import SOURCE PATH [--replace]</code></td>
+<td>Refused: "EROFS is read-only" (exit 3), before opening the image or
+source file or reading stdin</td>
+<td>0.5.0 (#228)</td>
+<td>#215</td>
+<td><code>cli_import.rs</code>, <code>cli_docs.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs ls --recursive</code>: byte-sorted depth-first paths
+and depths, finite bounds, partial reports and directory-loop safety
+(<code>--features cli</code>)</td>
+<td>Supported</td>
+<td>0.5.0 (#219)</td>
+<td>#211</td>
+<td><code>cli_ls_recursive_kernel.rs</code>,
+<code>tests/cli/test-ls-recursive.sh</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code> <code>rm</code>, <code>rmdir</code>,
+<code>mv</code>, <code>ln</code> (including <code>-s</code>),
+<code>truncate</code>, <code>mkdir --parents</code>,
+<code>write --at</code></td>
+<td>Refused: "EROFS is read-only" (exit 3), before opening the image or
+reading stdin</td>
+<td>0.5.0 (#221)</td>
+<td>#212</td>
+<td><code>tests/cli/test-fs.sh</code>, <code>cli_docs.rs</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs</code> recursive export metadata preservation</td>
+<td>Supported: <code>--preserve=links,times</code> recreates hard links
+and opaque symlinks and sets recorded modification times; access times
+are unavailable and symlink times are not set</td>
+<td>0.5.0 (#241)</td>
+<td>#239, #236</td>
+<td><code>cli_export_tree_kernel.rs</code>,
+<code>cli_docs.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs stat</code>: one path's identity, type, owner, links,
+sizes, effective mtime, symlink target, device numbers and inode
+metadata; unrecorded times are null (<code>--features cli</code>)</td>
+<td>Supported</td>
+<td>0.5.0 (#217)</td>
+<td></td>
+<td><code>cli_stat_kernel.rs</code>,
+<code>tests/cli/test-stat.sh</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs</code> <code>xattr PATH [NAME]</code></td>
+<td>Supported: byte-sorted JSON/text names and sizes, raw values,
+<code>-o</code>, missing-attribute refusals and
+inline/shared/prefix-dictionary storage</td>
+<td>0.5.0 (#222)</td>
+<td>#213</td>
+<td><code>tests/cli/test-xattr.sh</code>,
+<code>cli_xattr_kernel.rs</code>, <code>cli_docs.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code> reading verbs (<code>ls</code>,
+<code>ls -R</code>, <code>stat</code>, <code>read</code>,
+<code>export</code>, <code>export --recursive</code>) on a missing path:
+exit 1 with <code>"kind": "not_found"</code> in the JSON error, as the
+CLI contract has it</td>
+<td>Supported</td>
+<td>0.5.1 (#251)</td>
+<td>#251</td>
+<td><code>cli::erofs::fs::tests::a_missing_path_is_the_not_found_kind</code>,
+<code>tests/cli/test-fs.sh</code>, <code>test-stat.sh</code>,
+<code>test-ls-recursive.sh</code></td>
+</tr>
+<tr class="odd">
+<td><code>fs.erofs ls --recursive</code> shared arguments, help,
+defaults and bound-reached errors (<code>--features cli</code>)</td>
+<td>Supported: rust-fs-core supplies the CLI contract; the byte-sorted
+depth-first walk stays in the driver</td>
+<td>0.6.0 (#273)</td>
+<td>antimatter-studios/rust-fs-core#406</td>
+<td><code>cli_listing.rs</code>,
+<code>cli_ls_recursive_kernel.rs</code>,
+<code>tests/cli/test-ls-recursive.sh</code></td>
+</tr>
+<tr class="even">
+<td><code>chore staticlib</code> with cargo's target directory
+moved</td>
+<td>Supported</td>
+<td>0.6.0 (#283)</td>
+<td></td>
+<td><code>test-staticlib-target-dir.sh</code></td>
+</tr>
+<tr class="odd">
+<td>rust-fs-core layers: <code>VolumeAPI</code>,
+<code>OpenVolume</code>, <code>PrimitiveAPI</code> with the salvage
+verbs, <code>FileAPI</code></td>
+<td>Experimental; deleted candidates and extents not applicable to a
+read-only format</td>
+<td>Unreleased (#311)</td>
+<td>#311</td>
+<td><code>layers_conformance.rs</code>,
+<code>layers_kernel.rs</code></td>
+</tr>
+<tr class="even">
+<td><code>fs.erofs</code> successful export of files and a tree, checked
+on Linux and against the Windows release zip</td>
+<td>Supported; recursive export on Windows since this change</td>
+<td>Unreleased (#336)</td>
+<td>#307</td>
+<td><code>tests/cli/test-fs.sh</code></td>
+</tr>
+</tbody>
+</table>
+<p><a href="benchmarks.html">Read benchmarks</a></p>
+</body>
+</html>
