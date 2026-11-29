@@ -4,7 +4,8 @@
 # am-issues).
 # The drivers are the filesystems Captain Salvage reads, rust-fs-core is the shared
 # interface they all implement, and the two test harnesses host the oracles the app and
-# the drivers are checked against, so their defects block work here too.
+# the drivers are checked against, so their defects block work here too. The rust-img
+# crates read the disk image formats (QCOW2, VHD, VHDX, VMDK) the drivers sit on.
 CONSTELLATION_REPOSITORIES=(
     "captainsalvage:antimatter-studios/captainsalvage"
     "rust-fs-core:antimatter-studios/rust-fs-core"
@@ -19,4 +20,8 @@ CONSTELLATION_REPOSITORIES=(
     "rust-fs-squashfs:antimatter-studios/rust-fs-squashfs"
     "fs-linux-test-harness:antimatter-studios/fs-linux-test-harness"
     "fs-windows-test-harness:antimatter-studios/fs-windows-test-harness"
+    "rust-img-qcow2:antimatter-studios/rust-img-qcow2"
+    "rust-img-vhd:antimatter-studios/rust-img-vhd"
+    "rust-img-vhdx:antimatter-studios/rust-img-vhdx"
+    "rust-img-vmdk:antimatter-studios/rust-img-vmdk"
 )
