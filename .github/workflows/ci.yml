@@ -247,14 +247,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-unit-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-unit-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - name: No generated fixtures are present
         # The committed ZSTD image stays; everything `chore fixtures`
         # makes must be absent, or this job is not proving the split.
@@ -446,14 +449,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-x86_64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-x86_64-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - name: Upstream virtiofsd 1.14.0
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
@@ -551,14 +557,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-aarch64-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -696,14 +705,17 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cli-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cli-cargo-
       - name: chore cli:install
         run: chore cli:install
@@ -787,14 +799,17 @@ jobs:
           echo "rust-fs-core at $ref ($(git -C ../rust-fs-core rev-parse --short HEAD))"
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-
       # As the release builds them. package-cli.sh refuses a binary that imports
       # VCRUNTIME140.dll, so this job proves the flag removes the import.
@@ -872,14 +887,17 @@ jobs:
           echo "rust-fs-core at $ref ($(git -C ../rust-fs-core rev-parse --short HEAD))"
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-
       # As the release builds them. package-cli.sh refuses a binary that imports
       # VCRUNTIME140.dll, so this job proves the flag removes the import.
