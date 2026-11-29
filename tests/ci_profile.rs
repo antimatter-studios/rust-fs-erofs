@@ -3544,6 +3544,29 @@ fn the_unit_tier_compiles_before_its_budget_starts_counting() {
     }
 }
 
+#[test]
+fn guest_budget_covers_the_measured_harness_run() {
+    let chores = read_or_panic(&manifest_dir().join("chores.yml"));
+    let tasks = parse_chores(&chores);
+    let commands = gating_chore_commands(&tasks, "test:vm", &mut Vec::new());
+    let words = commands
+        .iter()
+        .flat_map(|command| shell_commands(command))
+        .find(|words| {
+            words
+                .windows(3)
+                .any(|w| w[0].ends_with("/tier.sh") && w[1] == "test:vm" && w[2] == "vm")
+        })
+        .expect("test:vm must run through tier.sh");
+    let at = words.iter().position(|w| w.ends_with("/tier.sh")).unwrap();
+    let lines: usize = words[at + 3].parse().expect("guest line budget");
+    let bytes: usize = words[at + 4].parse().expect("guest byte budget");
+    assert!(
+        lines >= 1401 && bytes >= 73003,
+        "guest budget must cover run 46193723244: {lines} lines / {bytes} bytes"
+    );
+}
+
 /// The android tier has the same defect the unit tier had (#195). Its
 /// cargo cache is keyed on `Cargo.lock`, so the first nightly run after
 /// any lockfile change is cold, and the cold build's toolchain install,

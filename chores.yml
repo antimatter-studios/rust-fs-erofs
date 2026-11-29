@@ -162,7 +162,10 @@ chore_min_version: 0.10.0
 #                                                   1,230 l / 62,725 B in run
 #                                                   41432903213 with the builder's
 #                                                   tests (#252-#263); the budget
-#                                                   is 1,400 l / 72,000 B
+#                                                   was 1,400 l / 72,000 B.
+#                                                   Harness v0.11.1: 1,401 l /
+#                                                   73,003 B in run 46193723244;
+#                                                   1,600 l / 84,000 B is ~14% over.
 #     scripts    41 l /  1,710 B   50 l /  2,300 B  ~20%. 39 l / 1,615 B in the
 #                                                   merge-queue run 45747874005,
 #                                                   plus the 2 l of
@@ -646,9 +649,10 @@ tasks:
         # line over 1150. Harness v0.5.6 prints more: merge-queue run 41709815453
         # printed 1174 lines / 59,196 bytes; 1190 / 61000 leaves room. The
         # builder's tests (#252-#263) printed 1230 lines / 62,725 bytes in
-        # run 41432903213; 1400 / 72000 is about 14% over that.
+        # run 41432903213. Harness v0.11.1's run 46193723244 printed
+        # 1401 lines / 73,003 bytes; 1600 / 84000 is about 14% over that.
         # shellcheck disable=SC2086  # the words are the point
-        ../rust-fs-core/scripts/tier.sh test:vm vm 1400 72000 -- \
+        ../rust-fs-core/scripts/tier.sh test:vm vm 1600 84000 -- \
           ../fs-linux-test-harness/scripts/vm.sh guest-test $guest_args
         # #239 adds one declared preservation test to the 528-case floor (#235).
         # #240 adds one declared export policy test.
