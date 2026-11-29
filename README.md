@@ -20,10 +20,7 @@ kernel mounts, streaming file content from readers into any `Write + Seek`
 sink, with hard links, shared xattrs and inline tails; the `mkfs.erofs` tool
 builds uncompressed ones. Each is checked against
 `mkfs.erofs`, `fsck.erofs`, `dump.erofs` and the kernel in the harness VM.
-**[docs/features.md](docs/features.md) is the full list**: every feature, its
-state (supported, partial, refused, not supported, upcoming or unobservable),
-the release it shipped in, its tracking issue and the test that checks it.
-Every pull request that changes behaviour updates it.
+[Features](https://antimatter-studios.github.io/rust-fs-erofs/features.html) · [Read benchmarks](https://antimatter-studios.github.io/rust-fs-erofs/benchmarks.html)
 
 ## Use cases
 

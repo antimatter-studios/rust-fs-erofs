@@ -145,6 +145,10 @@ required-features = ["bench-liblz4"]
 name = "erofs_real_image"
 harness = false
 
+[[bench]]
+name = "erofs_read"
+harness = false
+
 [profile.release]
 lto = true
 codegen-units = 1
