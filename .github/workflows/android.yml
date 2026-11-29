@@ -88,6 +88,24 @@ jobs:
           echo "${{ steps.fixture.outputs.sha256 }}  tests/fixtures/android-system_dlkm.img" | sha256sum -c -
       - name: chore test:android
         run: chore test:android
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in android; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps test-disks tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier log
         if: always()
         uses: actions/upload-artifact@v4
