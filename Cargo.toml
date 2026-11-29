@@ -171,9 +171,6 @@ codegen-units = 1
 opt-level = 3
 panic = "unwind"
 
-[profile.test]
-debug = "line-tables-only"
-
 [profile.test-opt]
 inherits = "release"
 lto = false
@@ -182,3 +179,16 @@ codegen-units = 16
 [profile.dev]
 opt-level = 1
 panic = "unwind"
+
+# No debug info in the profile `cargo test` uses by default. The unit tier
+# (`chore test:unit`) builds its test programs here, in the unit, x86_64
+# and aarch64 jobs ("Finished `test` profile [optimized + debuginfo]" in run
+# 45765910356's tier logs), and each program carried the DWARF of the crate
+# and its dependencies onto the self-hosted runner's 10 GiB work volume. The
+# other tiers build in `test-opt`, which inherits release and has none
+# already. A panic still names its file and line: those come from the
+# panic's location, compiled into the program, not from debug info.
+# Overflow checks and debug assertions are separate settings and stay on,
+# which tests/ci_profile.rs requires of this profile.
+[profile.test]
+debug = false
