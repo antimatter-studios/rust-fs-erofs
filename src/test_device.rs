@@ -1,4 +1,4 @@
-//! An in-memory [`BlockRead`] for tests.
+//! The test images: [`TestImage`] on disk, and [`MemDev`] for toys.
 //!
 //! # Why one is enough
 //!
@@ -17,17 +17,110 @@
 //!
 //! # The one that stays
 //!
-//! `tests/common/mod.rs` keeps its own copy. Integration tests compile
-//! as a separate crate and cannot see a `#[cfg(test)]` item, so sharing
-//! with them would mean exporting this from the public API behind a
-//! feature — a change to what the crate offers the world, made for the
-//! convenience of its own tests. Two copies across a compilation
-//! boundary is a real boundary; seven inside one module tree was not.
+//! This one, for toys. The integration tests' copy in `tests/common/mod.rs`
+//! is gone: they build every image into a file.
+//!
+//! # Images live on disk
+//!
+//! An image this crate's writer builds is a disk image, and a disk image
+//! belongs on disk: [`TestImage`] builds one straight into a temporary file
+//! with [`crate::mkfs::build_image_to`] and reads it through a
+//! [`fs_core::FileDevice`]. Held in a `Vec`, every test would keep its whole
+//! image for as long as it ran, times every test libtest runs at once.
+//! [`MemDev`] is left for toys: a hand-made image of a few blocks, under
+//! 64 KiB, that models one structure.
 
-use fs_core::{BlockRead, Result as BlockResult};
-use std::sync::Mutex;
+use crate::mkfs::{build_image_to, BuildOptions, Node};
+use crate::Filesystem;
+use fs_core::{BlockRead, FileDevice, Result as BlockResult};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::sync::{Arc, Mutex};
 
-/// A byte buffer that answers reads like a device.
+/// An image in a temporary file, removed when dropped.
+pub(crate) struct TestImage {
+    file: tempfile::NamedTempFile,
+}
+
+impl TestImage {
+    /// `build_image`, into a file.
+    pub(crate) fn build(root: Node<'_>, blkszbits: u8) -> crate::Result<TestImage> {
+        TestImage::build_with(root, blkszbits, BuildOptions::default())
+    }
+
+    /// `build_image_with`, into a file.
+    pub(crate) fn build_with(
+        root: Node<'_>,
+        blkszbits: u8,
+        options: BuildOptions,
+    ) -> crate::Result<TestImage> {
+        let mut file = tempfile::NamedTempFile::new().expect("a file to build an image into");
+        build_image_to(root, blkszbits, options, file.as_file_mut())?;
+        Ok(TestImage { file })
+    }
+
+    /// A hand-made image, written to a file and read like any other.
+    pub(crate) fn from_bytes(bytes: &[u8]) -> TestImage {
+        let mut file = tempfile::NamedTempFile::new().expect("a file for an image");
+        file.write_all(bytes).expect("write the image");
+        TestImage { file }
+    }
+
+    /// The image's length in bytes.
+    pub(crate) fn len(&self) -> u64 {
+        self.file
+            .as_file()
+            .metadata()
+            .expect("stat the image")
+            .len()
+    }
+
+    /// The image as a read-only device.
+    pub(crate) fn device(&self) -> Arc<dyn BlockRead> {
+        Arc::new(FileDevice::open(self.file.path()).expect("open the image"))
+    }
+
+    /// The image, opened.
+    pub(crate) fn open(&self) -> Filesystem {
+        Filesystem::open(self.device()).expect("open the image")
+    }
+
+    /// `len` bytes from `offset`: a structure, never the image.
+    pub(crate) fn read(&self, offset: u64, len: usize) -> Vec<u8> {
+        assert!(len <= 1 << 20, "read {len} bytes: a test reads structures");
+        let mut file = self.file.reopen().expect("open the image");
+        file.seek(SeekFrom::Start(offset)).expect("seek the image");
+        let mut bytes = vec![0u8; len];
+        file.read_exact(&mut bytes).expect("read the image");
+        bytes
+    }
+
+    /// Whether `other` holds exactly these bytes, compared a mebibyte at a
+    /// time.
+    pub(crate) fn same_as(&self, other: &TestImage) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        let (mut a, mut b) = (
+            self.file.reopen().expect("open the image"),
+            other.file.reopen().expect("open the other image"),
+        );
+        let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+        let mut left = self.len();
+        while left > 0 {
+            let n = (left as usize).min(x.len());
+            a.read_exact(&mut x[..n]).expect("read the image");
+            b.read_exact(&mut y[..n]).expect("read the other image");
+            if x[..n] != y[..n] {
+                return false;
+            }
+            left -= n as u64;
+        }
+        true
+    }
+}
+
+/// A byte buffer that answers reads like a device: for toys only (see the
+/// module's note).
 ///
 /// Behind a `Mutex` so it satisfies `Sync`, which `Arc<dyn BlockRead>`
 /// requires — not because anything here writes to it.
