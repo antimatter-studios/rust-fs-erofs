@@ -1642,7 +1642,7 @@ fn is_head_or_plain(t: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_device::MemDev;
+    use crate::test_device::{MemDev, TestImage};
 
     // --- compact pack geometry -------------------------------------------
     //
@@ -1842,6 +1842,7 @@ mod tests {
         entries: &[[u8; 8]],
     ) -> Vec<u8> {
         const BS: usize = 4096;
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
         let sb = synth_sb(12, 0, 1, 4);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
@@ -1883,6 +1884,7 @@ mod tests {
         inline_tail_bytes: &[u8],
     ) -> Vec<u8> {
         const BS: usize = 4096;
+        // A hand-made toy of 32 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 8];
         let sb = synth_sb(12, 0, 1, 8);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
@@ -2141,23 +2143,26 @@ mod tests {
         img[off..off + 32].copy_from_slice(&middle_pack);
         // off += 32; (no trailing region in this fixture)
 
-        let dev = MemDev::new(img);
-        let sb = crate::superblock::read(&dev).unwrap();
-        let inode = Inode::read(&dev, &sb, 0).unwrap();
-        let zmap = ZMap::open(&dev, &sb, &inode).unwrap();
+        // 128 KiB is past a toy's size, so the image is read from a file.
+        let image = TestImage::from_bytes(&img);
+        drop(img);
+        let dev = image.device();
+        let sb = crate::superblock::read(&*dev).unwrap();
+        let inode = Inode::read(&*dev, &sb, 0).unwrap();
+        let zmap = ZMap::open(&*dev, &sb, &inode).unwrap();
         assert_eq!(zmap.n_lclusters(), 22);
 
         // Sanity: initial-region heads.
         for (lcn, want) in [(0u64, 1u32), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)] {
-            let m = zmap.map(&dev, lcn * 4096).unwrap();
+            let m = zmap.map(&*dev, lcn * 4096).unwrap();
             assert_eq!(m.pcluster_blkaddr, want, "lc {lcn} initial-region blkaddr");
         }
         // Middle-region head: lc 6 = HEAD1 with base=6 -> blk = 6+1 = 7.
-        let m6 = zmap.map(&dev, 6 * 4096).unwrap();
+        let m6 = zmap.map(&*dev, 6 * 4096).unwrap();
         assert_eq!(m6.pcluster_blkaddr, 7);
         // Middle NONHEADs all walk back to lc 6.
         for lcn in 7u64..=21 {
-            let m = zmap.map(&dev, lcn * 4096).unwrap();
+            let m = zmap.map(&*dev, lcn * 4096).unwrap();
             assert_eq!(m.pcluster_blkaddr, 7, "lc {lcn} middle-region walks back");
             assert_eq!(m.cluster_type, Z_EROFS_LCLUSTER_TYPE_HEAD1);
         }
@@ -2175,6 +2180,7 @@ mod tests {
         let lcluster_size: u32 = 4096;
         let file_size: u32 = 12 * lcluster_size + 3392;
 
+        // A hand-made toy of 64 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 16];
         let sb = synth_sb(12, 0, 1, 16);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
@@ -2767,6 +2773,7 @@ mod tests {
             EROFS_SUPER_OFFSET,
         };
         const BS: usize = 4096;
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
         let mut sb = synth_sb(12, 0, 1, 4);
         // Set feature_incompat = COMPR_CFGS and available_compr_algs
@@ -2832,6 +2839,7 @@ mod tests {
             (0, 255, false),  // and a value that would overflow a naive shift
             (1, 5, false),    // an undefined format
         ] {
+            // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
             let mut img = vec![0u8; BS * 4];
             let mut sb = synth_sb(12, 0, 1, 4);
             sb[0x50..0x54].copy_from_slice(&EROFS_FEATURE_INCOMPAT_COMPR_CFGS.to_le_bytes());
