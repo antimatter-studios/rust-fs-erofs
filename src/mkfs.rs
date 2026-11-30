@@ -170,6 +170,7 @@ pub enum Node<'a> {
 /// another thread than the one that described it.
 pub struct Content<'a> {
     size: u64,
+    legacy_lz4: bool,
     open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send + 'a>> + Send + 'a>,
 }
 
@@ -182,8 +183,17 @@ impl<'a> Content<'a> {
     {
         Self {
             size,
+            legacy_lz4: false,
             open: Box::new(move || open().map(|r| Box::new(r) as Box<dyn Read + Send + 'a>)),
         }
+    }
+
+    /// Encode nonempty content with the legacy LZ4 layout used by the CLI.
+    #[doc(hidden)]
+    #[cfg(feature = "cli")]
+    pub fn with_legacy_lz4(mut self) -> Self {
+        self.legacy_lz4 = self.size != 0;
+        self
     }
 
     /// Content already in memory.
@@ -701,7 +711,8 @@ pub fn build_image_to<W: Write + Seek>(
             let compressed = pipeline.is_some()
                 && matches!(
                     &plan[i].kind,
-                    PlanKind::File { size, layout: FileLayout::FlatPlain, .. } if *size > bs
+                    PlanKind::File { size, content: Some(content), layout: FileLayout::FlatPlain }
+                        if *size > bs && !content.legacy_lz4
                 );
             // Anything else that writes data writes it after every segment
             // in flight, which is what gives it its address.
@@ -720,6 +731,19 @@ pub fn build_image_to<W: Write + Seek>(
             let mut place = std::mem::take(&mut placements[i]);
             let mut to_compress: Option<Content> = None;
             match &mut plan[i].kind {
+                PlanKind::File { content, .. }
+                    if content.as_ref().is_some_and(|content| content.legacy_lz4) =>
+                {
+                    let content = content.take().expect("a file's content is read once");
+                    plan[i].kind = write_legacy_lz4(
+                        &mut out,
+                        content,
+                        body,
+                        &mut place,
+                        &mut next_data_block,
+                    )?;
+                    any_compressed = true;
+                }
                 PlanKind::File { content, .. } if compressed => {
                     to_compress = content.take();
                 }
@@ -1638,6 +1662,55 @@ impl Pipeline {
     }
 }
 
+/// Write the CLI's legacy LZ4 layout with only the current pcluster in
+/// memory. The map still needs each pcluster's block count and address.
+fn write_legacy_lz4<'a, W: Write + Seek>(
+    out: &mut ImageSink<'_, W>,
+    content: Content<'a>,
+    body: &mut InodeBody,
+    placement: &mut Placement,
+    next_block: &mut u64,
+) -> Result<PlanKind<'a>> {
+    let size = content.size();
+    let mut pclusters = Vec::new();
+    let (entries, blocks) = collate_compressed_pclusters(
+        content,
+        CompressedAlgo::Lz4,
+        0,
+        out.bs,
+        1,
+        None,
+        |mut pc| {
+            placement.pcluster_addrs.push(block_addr(*next_block)?);
+            let blocks = u64::from(pc.pcluster_block_count);
+            out.write_blocks(*next_block, &std::mem::take(&mut pc.block_bytes), blocks)?;
+            pc.raw_compressed = Vec::new();
+            pclusters.push(pc);
+            *next_block += blocks;
+            Ok(())
+        },
+    )?;
+
+    let end = body.body_size + body.xattr_bytes.len() as u64;
+    body.zmap_bytes = end.next_multiple_of(8) - end
+        + Z_EROFS_LEGACY_MAP_HEADER_SIZE
+        + entries.len() as u64 * Z_EROFS_LCLUSTER_INDEX_SIZE;
+    Ok(PlanKind::Compressed {
+        size,
+        big_pcluster: false,
+        src: Vec::new(),
+        algo: CompressedAlgo::Lz4,
+        lclusterbits: 0,
+        pclusters,
+        lcluster_entries: entries,
+        total_compressed_blocks: blocks,
+        index_format: CompressedIndexFormat::Legacy,
+        ztailpacking_requested: false,
+        ztailpacking_inline: None,
+        target_pcluster_blocks: 1,
+    })
+}
+
 /// Whether the data pass writes blocks for this inode outside the
 /// compressors -- the arms of its `match` that call the sink. Those writes
 /// wait for every segment in flight, and the rest need not.
@@ -2272,6 +2345,33 @@ fn plan_compressed_pclusters_with_cfg(
     target_pcluster_blocks: u32,
     lzma_dict_size_override: Option<u32>,
 ) -> Result<(Vec<PclusterPlan>, Vec<LclusterIndexEntry>, u32)> {
+    let content = Content::new(src.len() as u64, || Ok(std::io::Cursor::new(src)));
+    let mut pclusters = Vec::new();
+    let (entries, blocks) = collate_compressed_pclusters(
+        content,
+        algo,
+        lclusterbits,
+        bs,
+        target_pcluster_blocks,
+        lzma_dict_size_override,
+        |pc| {
+            pclusters.push(pc);
+            Ok(())
+        },
+    )?;
+    Ok((pclusters, entries, blocks))
+}
+
+/// Read one logical cluster at a time and emit each finished pcluster.
+fn collate_compressed_pclusters(
+    content: Content<'_>,
+    algo: CompressedAlgo,
+    lclusterbits: u8,
+    bs: u64,
+    target_pcluster_blocks: u32,
+    lzma_dict_size_override: Option<u32>,
+    mut emit: impl FnMut(PclusterPlan) -> Result<()>,
+) -> Result<(Vec<LclusterIndexEntry>, u32)> {
     if lclusterbits > 4 {
         // The lclusterbits field lives in the low 4 bits of i_format's
         // flag nibble, so values > 15 are unrepresentable; even values
@@ -2284,16 +2384,15 @@ fn plan_compressed_pclusters_with_cfg(
     if lcluster_size == 0 {
         return Err(Error::BadInode("lcluster_size overflow"));
     }
-    let n_lclusters = if src.is_empty() {
-        0
-    } else {
-        (src.len() as u64).div_ceil(lcluster_size)
-    };
+    let mut remaining = content.size();
+    let n_lclusters = remaining.div_ceil(lcluster_size);
+    let mut reader = (content.open)().map_err(io_error)?;
+    let mut buffer = vec![0u8; lcluster_size as usize];
     // Treat 0 as 1: the planner always needs a non-zero block budget.
     let target_blocks = target_pcluster_blocks.max(1);
     let pcluster_budget_bytes: usize = (bs as usize).saturating_mul(target_blocks as usize);
 
-    let mut pclusters: Vec<PclusterPlan> = Vec::new();
+    let mut pcluster_idx = 0u32;
     let mut lcluster_entries: Vec<LclusterIndexEntry> = Vec::with_capacity(n_lclusters as usize);
     let mut total_blocks: u32 = 0;
 
@@ -2302,9 +2401,16 @@ fn plan_compressed_pclusters_with_cfg(
     let mut open: Option<OpenPcluster> = None;
 
     for i in 0..n_lclusters {
-        let start = (i * lcluster_size) as usize;
-        let end = (start + lcluster_size as usize).min(src.len());
-        let chunk = &src[start..end];
+        let len = remaining.min(lcluster_size);
+        let chunk = &mut buffer[..len as usize];
+        reader.read_exact(chunk).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                Error::BadInode("file content is shorter than its size")
+            } else {
+                io_error(e)
+            }
+        })?;
+        remaining -= len;
 
         // Try to extend the open pcluster with this lcluster.
         let extended = if let Some(ref cur) = open {
@@ -2329,7 +2435,6 @@ fn plan_compressed_pclusters_with_cfg(
 
         if let Some((new_src, new_compressed)) = extended {
             let cur = open.as_mut().unwrap();
-            let pcluster_idx = pclusters.len() as u32;
             // delta[0] = lcluster_idx - head_lcluster_idx. Bounded by
             // 0xFFFF in the legacy on-disk encoding (and 14 bits on
             // the 2B compact path). With lcluster_size >= 512 B and a
@@ -2358,7 +2463,8 @@ fn plan_compressed_pclusters_with_cfg(
             total_blocks = total_blocks
                 .checked_add(pc.pcluster_block_count)
                 .ok_or(Error::BadInode("compressed blocks overflow u32"))?;
-            pclusters.push(pc);
+            emit(pc)?;
+            pcluster_idx += 1;
         }
 
         // Start a fresh pcluster. Try HEAD1 first; fall back to PLAIN
@@ -2371,7 +2477,6 @@ fn plan_compressed_pclusters_with_cfg(
         } else {
             Z_EROFS_LCLUSTER_TYPE_PLAIN
         };
-        let pcluster_idx = pclusters.len() as u32;
         lcluster_entries.push(LclusterIndexEntry {
             cluster_type,
             clusterofs_or_delta0: 0,
@@ -2397,7 +2502,8 @@ fn plan_compressed_pclusters_with_cfg(
             total_blocks = total_blocks
                 .checked_add(target_blocks)
                 .ok_or(Error::BadInode("compressed blocks overflow u32"))?;
-            pclusters.push(pc);
+            emit(pc)?;
+            pcluster_idx += 1;
         } else {
             // HEAD1: keep the pcluster open so the next lcluster can
             // try to absorb in.
@@ -2416,10 +2522,13 @@ fn plan_compressed_pclusters_with_cfg(
         total_blocks = total_blocks
             .checked_add(pc.pcluster_block_count)
             .ok_or(Error::BadInode("compressed blocks overflow u32"))?;
-        pclusters.push(pc);
+        emit(pc)?;
     }
 
-    Ok((pclusters, lcluster_entries, total_blocks))
+    if reader.read(&mut [0u8; 1]).map_err(io_error)? != 0 {
+        return Err(Error::BadInode("file content is longer than its size"));
+    }
+    Ok((lcluster_entries, total_blocks))
 }
 
 /// In-progress pcluster the greedy collator is accumulating into.
@@ -3048,7 +3157,11 @@ fn plan_body(
     } = &mut n.kind
     {
         let tail_room = bs.saturating_sub(body_size_now + xattr_bytes.len() as u64);
-        if *size > 0 && *size < bs && *size <= tail_room {
+        if *size > 0
+            && *size < bs
+            && *size <= tail_room
+            && !content.as_ref().is_some_and(|content| content.legacy_lz4)
+        {
             *layout = FileLayout::FlatInline;
             inline_tail = content
                 .take()
