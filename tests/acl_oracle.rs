@@ -38,9 +38,10 @@ use fs_erofs::acl::{self, AclEntry, AclTag};
 use fs_erofs::xattr::{ns, parse_inline_xattrs};
 use fs_erofs::{Filesystem, Inode};
 use fs_erofs_test_support::{
-    guest_kernel_acl_report, mkfs_from_guest_tree, read_small_file, ScratchDir,
+    guest_kernel_acl_report, mkfs_from_guest_tree, read_image_region, ScratchDir,
 };
 use std::collections::BTreeMap;
+use std::path::Path;
 
 const ACCESS: &str = "system.posix_acl_access";
 const DEFAULT: &str = "system.posix_acl_default";
@@ -179,12 +180,13 @@ fn ours(fs: &Filesystem, paths: &[(String, Inode)]) -> BTreeMap<(String, String)
 ///
 /// A precondition rather than the subject: it proves the image exercises
 /// both places an ACL can live, so agreement above covers both.
-fn where_the_acls_live(fs: &Filesystem, image: &[u8], paths: &[(String, Inode)]) -> (usize, usize) {
+fn where_the_acls_live(fs: &Filesystem, image: &Path, paths: &[(String, Inode)]) -> (usize, usize) {
     let (mut inline, mut shared) = (0, 0);
     for (path, inode) in paths {
         let start = Inode::iloc(fs.superblock(), inode.nid) + u64::from(inode.on_disk_size);
         let end = inode.body_end(fs.superblock());
-        let (_, entries) = parse_inline_xattrs(&image[start as usize..end as usize])
+        let region = read_image_region(image, start, (end - start) as usize);
+        let (_, entries) = parse_inline_xattrs(&region)
             .unwrap_or_else(|error| panic!("{path}: inline xattrs: {error:?}"));
         let is_acl = |index: u8| index == ns::POSIX_ACL_ACCESS || index == ns::POSIX_ACL_DEFAULT;
         let here = entries.iter().filter(|e| is_acl(e.name_index)).count();
@@ -250,16 +252,14 @@ fn acls_the_kernel_set_read_back_as_the_kernel_reads_them() {
     let many = k("getfacl", "many.txt").split(',').count();
     assert_eq!(many, 36, "many.txt: getfacl listed {many} entries, not 36");
 
-    // A tree of a few dozen small files, so a small image; the ACL walk
-    // reads its raw bytes.
-    let bytes = read_small_file(&image_path);
-    let fs = common::open_image(bytes.clone());
+    // The ACL walk reads each inode's inline xattrs from the file.
+    let fs = common::open_image_path(&image_path);
     let root = fs.lookup_path("/").expect("root");
     let mut paths = Vec::new();
     walk(&fs, &root, "", &mut paths);
     let ours = ours(&fs, &paths);
 
-    let (inline, shared) = where_the_acls_live(&fs, &bytes, &paths);
+    let (inline, shared) = where_the_acls_live(&fs, &image_path, &paths);
     assert!(
         inline > 0 && shared > 0,
         "the image holds {inline} ACL(s) inline and {shared} in the shared area; both places \

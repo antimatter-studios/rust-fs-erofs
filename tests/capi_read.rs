@@ -26,7 +26,7 @@ use std::ffi::{c_char, c_void, CString};
 
 /// Mount the shared fixture, keeping the image alive for the caller.
 fn mounted() -> (common::TempImage, *mut fs_erofs_fs_t) {
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "mount failed: {}", capi_last_error());
     (img, fs)
@@ -395,9 +395,18 @@ fn readlink_rejects_null_arguments_with_einval() {
 // ---------------------------------------------------------------------
 
 struct ImageContext {
-    bytes: Vec<u8>,
+    /// The image, read from its file as the callback is asked.
+    image: common::DiskImage,
+    len: u64,
     /// Set to make every read fail, so a failure is proven to surface.
     fail: bool,
+}
+
+impl ImageContext {
+    fn new(image: common::DiskImage, fail: bool) -> Self {
+        let len = image.len();
+        ImageContext { image, len, fail }
+    }
 }
 
 unsafe extern "C" fn ctx_read(
@@ -410,23 +419,26 @@ unsafe extern "C" fn ctx_read(
     if ctx.fail {
         return -1;
     }
-    let start = offset as usize;
-    let end = start.saturating_add(length as usize);
-    if end > ctx.bytes.len() {
+    let end = offset.saturating_add(length);
+    if end > ctx.len {
         return -1;
     }
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            ctx.bytes[start..end].as_ptr(),
-            buf.cast::<u8>(),
-            end - start,
-        )
-    };
+    // Straight from the file into the caller's buffer: a panic cannot
+    // unwind out of an `extern "C"` function, so a failure answers -1.
+    use std::io::{Read, Seek, SeekFrom};
+    let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), length as usize) };
+    let read = std::fs::File::open(ctx.image.path()).and_then(|mut file| {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(out)
+    });
+    if read.is_err() {
+        return -1;
+    }
     0
 }
 
 fn cfg_for(ctx: Box<ImageContext>) -> fs_erofs_blockdev_cfg_t {
-    let size = ctx.bytes.len() as u64;
+    let size = ctx.len;
     fs_erofs_blockdev_cfg_t {
         read: Some(ctx_read),
         context: Box::into_raw(ctx) as *mut c_void,
@@ -437,10 +449,7 @@ fn cfg_for(ctx: Box<ImageContext>) -> fs_erofs_blockdev_cfg_t {
 
 #[test]
 fn mounts_over_a_caller_supplied_reader_and_reads_through_it() {
-    let cfg = cfg_for(Box::new(ImageContext {
-        bytes: capi_fixture_image(),
-        fail: false,
-    }));
+    let cfg = cfg_for(Box::new(ImageContext::new(capi_fixture_image(), false)));
     let fs = unsafe { fs_erofs_mount_with_callbacks(&cfg) };
     assert!(
         !fs.is_null(),
@@ -469,10 +478,7 @@ fn mounts_over_a_caller_supplied_reader_and_reads_through_it() {
 /// zeroed data — a caller cannot tell those apart.
 #[test]
 fn a_failing_callback_surfaces_as_an_error() {
-    let cfg = cfg_for(Box::new(ImageContext {
-        bytes: capi_fixture_image(),
-        fail: true,
-    }));
+    let cfg = cfg_for(Box::new(ImageContext::new(capi_fixture_image(), true)));
     let fs = unsafe { fs_erofs_mount_with_callbacks(&cfg) };
     assert!(fs.is_null(), "a failing reader must not produce a handle");
     assert!(!capi_last_error().is_empty());

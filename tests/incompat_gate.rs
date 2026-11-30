@@ -17,17 +17,12 @@
 //! asks the real `mkfs.erofs`, in the fs-linux-test-harness VM.
 
 mod common;
-use common::{build_with_mkfs_erofs, dir, file, image_device, open_image, MemDev};
+use common::{build_with_mkfs_erofs, dir, file, reseal_superblock, DiskImage};
 
-use fs_core::BlockRead;
-use fs_erofs::{mkfs, Error, Filesystem};
-use std::sync::Arc;
+use fs_erofs::{mkfs, Error};
 
-const SB: usize = 1024;
-const FEATURE_COMPAT_AT: usize = SB + 0x08;
-const CHECKSUM_AT: usize = SB + 0x04;
-const BLKSZBITS_AT: usize = SB + 0x0C;
-const FEATURE_INCOMPAT_AT: usize = SB + 0x50;
+const SB: u64 = 1024;
+const FEATURE_INCOMPAT_AT: u64 = SB + 0x50;
 
 fn tree() -> mkfs::Node<'static> {
     dir(vec![
@@ -37,38 +32,22 @@ fn tree() -> mkfs::Node<'static> {
 }
 
 /// This crate's own image with `bits` ORed into `feature_incompat` and
-/// the superblock checksum recomputed if the image carries one.
-fn image_with_incompat(bits: u32) -> Vec<u8> {
-    let mut img = mkfs::build_image(tree(), 12).expect("build image");
-    let at = FEATURE_INCOMPAT_AT..FEATURE_INCOMPAT_AT + 4;
-    let was = u32::from_le_bytes(img[at.clone()].try_into().unwrap());
-    img[at].copy_from_slice(&(was | bits).to_le_bytes());
-
-    let compat = u32::from_le_bytes(
-        img[FEATURE_COMPAT_AT..FEATURE_COMPAT_AT + 4]
-            .try_into()
-            .unwrap(),
-    );
-    if compat & 1 != 0 {
-        let block_size = 1usize << img[BLKSZBITS_AT];
-        // CRC32C over the superblock to the end of its block, checksum
-        // field zeroed, no final XOR -- `Superblock::verify_checksum`.
-        let want_len = block_size - SB % block_size;
-        let mut span = img[SB..SB + want_len].to_vec();
-        span[4..8].fill(0);
-        let crc = crc32c::crc32c(&span) ^ 0xFFFF_FFFF;
-        img[CHECKSUM_AT..CHECKSUM_AT + 4].copy_from_slice(&crc.to_le_bytes());
-    }
+/// the superblock checksum recomputed if the image carries one
+/// (`common::reseal_superblock`: CRC32C over the superblock to the end of
+/// its block, checksum field zeroed, no final XOR --
+/// `Superblock::verify_checksum`).
+fn image_with_incompat(bits: u32) -> DiskImage {
+    let img = DiskImage::build(tree(), 12);
+    let was = u32::from_le_bytes(img.read(FEATURE_INCOMPAT_AT, 4).try_into().unwrap());
+    img.write(FEATURE_INCOMPAT_AT, &(was | bits).to_le_bytes());
+    reseal_superblock(&img);
     img
-}
-
-fn open_bytes(img: Vec<u8>) -> Result<Filesystem, Error> {
-    Filesystem::open(Arc::new(MemDev::new(img)) as Arc<dyn BlockRead>)
 }
 
 /// `open` must refuse, with a superblock error whose reason names `name`.
 fn refused_naming(bits: u32, name: &str) {
-    match open_bytes(image_with_incompat(bits)) {
+    let image = image_with_incompat(bits);
+    match image.try_open() {
         Err(Error::BadSuperblock(why)) => assert!(
             why.contains(name),
             "feature_incompat {bits:#x} was refused, but the reason {why:?} does not name {name:?}"
@@ -105,7 +84,9 @@ fn a_bit_no_reader_knows_is_refused() {
 #[test]
 fn implemented_bits_still_open_and_read() {
     for bits in [0x01, 0x04, 0x10, 0x20, 0x40] {
-        let fs = open_bytes(image_with_incompat(bits))
+        let image = image_with_incompat(bits);
+        let fs = image
+            .try_open()
             .unwrap_or_else(|e| panic!("feature_incompat {bits:#x} is implemented, yet: {e}"));
         let inode = fs.lookup_path("/sub/inner.txt").expect("lookup");
         let mut buf = vec![0u8; inode.size as usize];
@@ -113,7 +94,8 @@ fn implemented_bits_still_open_and_read() {
         assert_eq!(buf, b"inner\n", "feature_incompat {bits:#x}");
     }
     // And the untouched image, so a failure above is about the bit.
-    let fs = open_image(image_with_incompat(0));
+    let image = image_with_incompat(0);
+    let fs = image.open();
     assert!(fs.lookup_path("/hello.txt").is_ok());
 }
 
@@ -122,14 +104,14 @@ fn implemented_bits_still_open_and_read() {
 #[test]
 fn oracle_chunked_opens_and_48bit_is_refused() {
     let chunked = build_with_mkfs_erofs(&["--chunksize=65536"], &tree());
-    let fs = Filesystem::open(image_device(&chunked.path)).expect("a --chunksize image opens");
+    let fs = chunked.try_open().expect("a --chunksize image opens");
     let inode = fs.lookup_path("/hello.txt").expect("lookup");
     let mut buf = vec![0u8; inode.size as usize];
     fs.read_file(&inode, 0, &mut buf).expect("read");
     assert_eq!(buf, b"hello, world\n");
 
     let wide = build_with_mkfs_erofs(&["-E48bit"], &tree());
-    match Filesystem::open(image_device(&wide.path)) {
+    match wide.try_open() {
         Err(Error::BadSuperblock(why)) => assert!(why.contains("48bit"), "{why}"),
         Err(other) => panic!("-E48bit refused for the wrong reason: {other:?}"),
         Ok(_) => panic!("-E48bit opened; this reader does not implement 48-bit addressing"),

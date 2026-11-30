@@ -8,9 +8,8 @@
 
 mod common;
 
-use common::{dir, file, open_image};
-use fs_core::BlockRead;
-use fs_erofs::mkfs::{self, BuildOptions, Compression, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
+use common::{dir, file, DiskImage};
+use fs_erofs::mkfs::{BuildOptions, Compression, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
 use fs_erofs::{DataLayout, Filesystem, ZMap};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,14 +69,14 @@ fn read_back(fs: &Filesystem, path: &str) -> Vec<u8> {
 
 /// Every pcluster's size in blocks but the last, whose count the reader
 /// bounds rather than knows.
-fn pcluster_blocks(img: &[u8], fs: &Filesystem, path: &str) -> Vec<u64> {
-    let dev = common::MemDev::new(img.to_vec());
+fn pcluster_blocks(img: &DiskImage, fs: &Filesystem, path: &str) -> Vec<u64> {
+    let dev = img.device();
     let inode = fs.lookup_path(path).unwrap();
-    let zmap = ZMap::open(&dev as &dyn BlockRead, fs.superblock(), &inode).unwrap();
+    let zmap = ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
     let mut out = Vec::new();
     let mut at = 0;
     loop {
-        let extent = zmap.pcluster_extent(&dev as &dyn BlockRead, at).unwrap();
+        let extent = zmap.pcluster_extent(&*dev, at).unwrap();
         if extent.source_end_byte >= inode.size {
             return out;
         }
@@ -89,8 +88,8 @@ fn pcluster_blocks(img: &[u8], fs: &Filesystem, path: &str) -> Vec<u64> {
 #[test]
 fn compressible_files_are_lz4hc_compressed_into_big_pclusters() {
     let data = text(1 << 20, 1);
-    let img = mkfs::build_image_with(dir(vec![("init.rc", file(&data))]), 12, options()).unwrap();
-    let fs = open_image(img.clone());
+    let img = DiskImage::build_with(dir(vec![("init.rc", file(&data))]), 12, options());
+    let fs = img.open();
     let inode = fs.lookup_path("/init.rc").unwrap();
     assert!(
         matches!(
@@ -102,7 +101,7 @@ fn compressible_files_are_lz4hc_compressed_into_big_pclusters() {
     );
     assert_eq!(read_back(&fs, "/init.rc"), data);
     assert!(
-        (img.len() as u64) < (data.len() as u64) / 2,
+        img.len() < (data.len() as u64) / 2,
         "{} bytes of text built a {}-byte image",
         data.len(),
         img.len()
@@ -121,8 +120,8 @@ fn compressible_files_are_lz4hc_compressed_into_big_pclusters() {
 #[test]
 fn a_file_nothing_in_which_compresses_is_stored_uncompressed() {
     let data = noise(100_000, 2);
-    let img = mkfs::build_image_with(dir(vec![("photo.jpg", file(&data))]), 12, options()).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build_with(dir(vec![("photo.jpg", file(&data))]), 12, options());
+    let fs = img.open();
     let inode = fs.lookup_path("/photo.jpg").unwrap();
     assert!(
         matches!(
@@ -142,8 +141,8 @@ fn a_file_part_of_which_compresses_keeps_both_kinds_of_pcluster() {
     let mut data = text(200_000, 3);
     data.extend(noise(150_003, 4));
     data.extend(text(90_000, 5));
-    let img = mkfs::build_image_with(dir(vec![("app.apk", file(&data))]), 12, options()).unwrap();
-    let fs = open_image(img.clone());
+    let img = DiskImage::build_with(dir(vec![("app.apk", file(&data))]), 12, options());
+    let fs = img.open();
     assert_eq!(read_back(&fs, "/app.apk"), data);
     let inode = fs.lookup_path("/app.apk").unwrap();
     assert!(!matches!(
@@ -183,8 +182,8 @@ fn every_size_around_the_block_and_pcluster_boundaries_reads_back() {
     for (name, &size) in names.iter().zip(&sizes) {
         entries.push((name.as_str(), file(&text(size, size as u64))));
     }
-    let img = mkfs::build_image_with(dir(entries), 12, options()).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build_with(dir(entries), 12, options());
+    let fs = img.open();
     for (name, &size) in names.iter().zip(&sizes) {
         assert_eq!(
             read_back(&fs, &format!("/{name}")),
@@ -217,10 +216,10 @@ fn a_compressed_streamed_file_is_read_once() {
         meta: NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image_with(dir(vec![("f", node)]), 12, options()).unwrap();
+    let img = DiskImage::build_with(dir(vec![("f", node)]), 12, options());
     assert_eq!(opens.load(Ordering::SeqCst), 1);
     assert_eq!(read.load(Ordering::SeqCst), data.len());
-    assert_eq!(read_back(&open_image(img), "/f"), data);
+    assert_eq!(read_back(&img.open(), "/f"), data);
 }
 
 #[test]
@@ -231,9 +230,9 @@ fn the_same_tree_compresses_to_the_same_bytes() {
             ("b", file(&noise(20_000, 8))),
         ])
     };
-    assert_eq!(
-        mkfs::build_image_with(tree(), 12, options()).unwrap(),
-        mkfs::build_image_with(tree(), 12, options()).unwrap()
+    DiskImage::build_with(tree(), 12, options()).assert_same_as(
+        &DiskImage::build_with(tree(), 12, options()),
+        "the same tree compresses to the same bytes",
     );
 }
 
@@ -242,7 +241,7 @@ fn the_same_tree_compresses_to_the_same_bytes() {
 /// reads from the mounted image hashes to what went in.
 #[test]
 fn fsck_accepts_the_compressed_image_and_the_kernel_reads_every_file() {
-    use fs_erofs_test_support::{guest_kernel_read, oracle, sha256_hex, ScratchDir};
+    use fs_erofs_test_support::{guest_kernel_read, oracle, sha256_hex};
     let mut mixed = text(200_000, 3);
     mixed.extend(noise(150_003, 4));
     mixed.extend(text(90_000, 5));
@@ -255,11 +254,8 @@ fn fsck_accepts_the_compressed_image_and_the_kernel_reads_every_file() {
         ("odd", text(98_309, 11)),
     ];
     let tree = dir(files.iter().map(|(n, d)| (*n, file(d))).collect());
-    let img = mkfs::build_image_with(tree, 12, options()).unwrap();
-    let scratch = ScratchDir::new("lz4hc-writer");
-    let path = scratch.join("lz4hc.img");
-    std::fs::write(&path, &img).unwrap();
-    let image = path.to_str().expect("utf-8 path");
+    let img = DiskImage::build_with(tree, 12, options());
+    let image = img.path().to_str().expect("utf-8 path");
 
     let fsck = oracle("fsck.erofs").arg(image).output();
     assert!(
@@ -318,16 +314,16 @@ fn the_index_holds_what_the_kernel_requires_of_it() {
         .zip(&files)
         .map(|(n, d)| (n.as_str(), file(d)))
         .collect());
-    let img = mkfs::build_image_with(tree, 12, options()).unwrap();
-    let dev = common::MemDev::new(img.clone());
-    let fs = open_image(img);
+    let img = DiskImage::build_with(tree, 12, options());
+    let dev = img.device();
+    let fs = img.open();
     for (name, data) in names.iter().zip(&files) {
         let inode = fs.lookup_path(&format!("/{name}")).unwrap();
         assert_eq!(read_back(&fs, &format!("/{name}")), *data, "{name}");
-        let zmap = ZMap::open(&dev as &dyn BlockRead, fs.superblock(), &inode).unwrap();
+        let zmap = ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
         let n = zmap.n_lclusters();
         let entries: Vec<_> = (0..n)
-            .map(|i| zmap.read_lcluster(&dev as &dyn BlockRead, i).unwrap())
+            .map(|i| zmap.read_lcluster(&*dev, i).unwrap())
             .collect();
         assert!(
             entries[0].cluster_type != NONHEAD && entries[0].clusterofs == 0,
@@ -381,15 +377,15 @@ fn the_index_holds_what_the_kernel_requires_of_it() {
 fn pclusters_restart_at_every_4_mib_so_threads_cannot_change_the_output() {
     use fs_erofs::zmap::Z_EROFS_LCLUSTER_TYPE_NONHEAD as NONHEAD;
     let data = text(10 << 20, 12);
-    let img = mkfs::build_image_with(dir(vec![("f", file(&data))]), 12, options()).unwrap();
-    let dev = common::MemDev::new(img.clone());
-    let fs = open_image(img);
+    let img = DiskImage::build_with(dir(vec![("f", file(&data))]), 12, options());
+    let dev = img.device();
+    let fs = img.open();
     assert_eq!(read_back(&fs, "/f"), data);
     let inode = fs.lookup_path("/f").unwrap();
-    let zmap = ZMap::open(&dev as &dyn BlockRead, fs.superblock(), &inode).unwrap();
+    let zmap = ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
     for segment in [1u64, 2] {
         let lcn = (segment << 20) * 4 / 4096;
-        let e = zmap.read_lcluster(&dev as &dyn BlockRead, lcn).unwrap();
+        let e = zmap.read_lcluster(&*dev, lcn).unwrap();
         assert!(
             e.cluster_type != NONHEAD && e.clusterofs == 0,
             "lcluster {lcn}, at {segment} x 4 MiB: {e:?}"
@@ -424,13 +420,13 @@ fn any_thread_count_builds_the_same_bytes() {
             threads,
             ..options()
         };
-        mkfs::build_image_with(tree(), 12, options).unwrap()
+        DiskImage::build_with(tree(), 12, options)
     };
     let one = build(1);
     // Fixed counts only: what 0 resolves to is a unit test in `mkfs.rs`.
     for threads in [2, 4] {
         assert!(
-            build(threads) == one,
+            build(threads).same_as(&one),
             "{threads} threads built other bytes than one"
         );
     }

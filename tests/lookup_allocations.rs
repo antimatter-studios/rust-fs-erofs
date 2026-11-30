@@ -13,7 +13,7 @@
 //! it, and a control shows the counter does see `read_dir`'s allocations.
 
 mod common;
-use common::{dir, file, open_image};
+use common::{dir, file, DiskImage};
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -58,7 +58,8 @@ const ENTRIES: usize = 2000;
 fn looking_up_one_name_does_not_allocate_per_directory_entry() {
     let names: Vec<String> = (0..ENTRIES).map(|i| format!("entry-{i:05}.txt")).collect();
     let tree = dir(names.iter().map(|n| (n.as_str(), file(b"x"))).collect());
-    let fs = open_image(fs_erofs::mkfs::build_image(tree, 12).expect("build"));
+    let image = DiskImage::build(tree, 12);
+    let fs = image.open();
     let root = fs.root_inode().expect("root");
 
     // Control: the counter sees per-entry allocation when it happens.

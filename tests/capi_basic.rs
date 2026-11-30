@@ -13,10 +13,10 @@ mod common;
 use common::errno::*;
 use common::{
     big_body, capi_fixture_image, capi_last_error, cchar_field_to_bytes, dir, file, temp_image,
-    BIG_LEN, HELLO, LINK_TARGET, LONG_LINK_TARGET_LEN, OWNED_GID, OWNED_MTIME, OWNED_UID,
+    DiskImage, BIG_LEN, HELLO, LINK_TARGET, LONG_LINK_TARGET_LEN, OWNED_GID, OWNED_MTIME,
+    OWNED_UID,
 };
 use fs_erofs::capi::*;
-use fs_erofs::mkfs;
 use std::ffi::CString;
 
 /// ABI file-type byte values, from `fs_erofs_file_type_t` in the header.
@@ -33,7 +33,7 @@ const FT_LNK: u32 = 7;
 /// The `TempImage` is held for the whole closure so the backing file
 /// outlives the mount.
 fn with_fixture(body: impl FnOnce(*mut fs_erofs_fs_t)) {
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "mount failed: {}", capi_last_error());
     body(fs);
@@ -55,7 +55,7 @@ fn stat_path(fs: *mut fs_erofs_fs_t, path: &str) -> Option<fs_erofs_attr_t> {
 
 #[test]
 fn mount_from_path_then_umount() {
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "mount failed: {}", capi_last_error());
     // A successful call must leave the thread-local error slots clean,
@@ -106,7 +106,7 @@ fn mount_path_that_is_a_directory_reports_the_os_errno() {
 fn mount_non_erofs_file_reports_einval() {
     // Bad magic is a *format* rejection, distinct from an I/O failure:
     // the bytes were read fine, they just aren't EROFS. EINVAL, not EIO.
-    let img = temp_image(&vec![0u8; 8192]);
+    let img = temp_image(DiskImage::zeros(8192));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(fs.is_null(), "an all-zero image is not EROFS");
     assert_eq!(fs_erofs_last_errno(), EINVAL);
@@ -121,9 +121,9 @@ fn mount_non_erofs_file_reports_einval() {
 fn mount_corrupt_blkszbits_reports_einval() {
     // blkszbits outside 9..=16 is a malformed superblock -- again a
     // format problem, so EINVAL rather than EIO.
-    let mut img = capi_fixture_image();
-    img[1024 + 0x0C] = 99;
-    let t = temp_image(&img);
+    let img = capi_fixture_image();
+    img.write(1024 + 0x0C, &[99]);
+    let t = temp_image(img);
     let fs = unsafe { fs_erofs_mount(t.path.as_ptr()) };
     assert!(fs.is_null());
     assert_eq!(fs_erofs_last_errno(), EINVAL);
@@ -139,7 +139,7 @@ fn mount_truncated_image_reports_eio() {
     // The file exists and opens, but the superblock at byte 1024 can't
     // be read. That is a genuine I/O failure -> EIO, and it is what
     // separates "damaged volume" from the ENOENT / EINVAL cases above.
-    let img = temp_image(&vec![0u8; 512]);
+    let img = temp_image(DiskImage::zeros(512));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(fs.is_null(), "a 512-byte file has no superblock");
     assert_eq!(fs_erofs_last_errno(), EIO);
@@ -173,7 +173,7 @@ fn umount_null_is_a_safe_noop() {
     // after umount; umount(NULL) has to tolerate that rather than
     // double-freeing.
     unsafe { fs_erofs_umount(std::ptr::null_mut()) };
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let mut fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null());
     unsafe { fs_erofs_umount(fs) };
@@ -185,14 +185,14 @@ fn umount_null_is_a_safe_noop() {
 
 #[test]
 fn volume_info_mirrors_the_superblock() {
-    let bytes = capi_fixture_image();
+    let image = capi_fixture_image();
     // Cross-check against the Rust reader rather than against constants
     // baked into the test: the ABI's job is to surface the superblock
     // faithfully, not to invent values.
-    let expect = common::open_image(bytes.clone());
+    let expect = image.open();
     let sb = expect.superblock();
 
-    let img = temp_image(&bytes);
+    let img = temp_image(image);
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
 
@@ -219,7 +219,7 @@ fn volume_info_zero_fills_before_writing() {
     // The struct is caller-allocated, so any field the driver doesn't
     // set must be zeroed rather than left holding the caller's garbage
     // -- otherwise `volume_name` could come back unterminated.
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null());
 
@@ -250,11 +250,11 @@ fn volume_info_copies_a_label_and_nul_terminates_it() {
     // `volume_name` lives at superblock offset 0x40, i.e. file offset
     // 1024 + 0x40. Stamp a label in and check it comes back as a proper
     // C string.
-    let mut bytes = capi_fixture_image();
+    let image = capi_fixture_image();
     let label = b"EROFSVOL";
-    bytes[1088..1088 + label.len()].copy_from_slice(label);
-    common::reseal_superblock(&mut bytes);
-    let img = temp_image(&bytes);
+    image.write(1088, label);
+    common::reseal_superblock(&image);
+    let img = temp_image(image);
 
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
@@ -270,11 +270,11 @@ fn volume_info_truncates_a_full_width_label_to_keep_the_terminator() {
     // the ABI declares `char volume_name[16]` as NUL-terminated. A label
     // that fills all 16 on-disk bytes must therefore come back as 15
     // characters plus a terminator -- never 16 unterminated bytes.
-    let mut bytes = capi_fixture_image();
+    let image = capi_fixture_image();
     let label = b"ABCDEFGHIJKLMNOP"; // exactly 16 bytes, no NUL
-    bytes[1088..1088 + 16].copy_from_slice(label);
-    common::reseal_superblock(&mut bytes);
-    let img = temp_image(&bytes);
+    image.write(1088, label);
+    common::reseal_superblock(&image);
+    let img = temp_image(image);
 
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
@@ -385,16 +385,16 @@ fn stat_reports_ft_unknown_for_an_inode_with_an_unrecognised_type() {
     // types must degrade to FS_EROFS_FT_UNKNOWN. Reporting some other
     // type would make a consumer treat garbage as a file or directory.
     // 0o030000 is a deliberately invalid S_IFMT value.
-    let mut bytes = capi_fixture_image();
+    let image = capi_fixture_image();
     {
-        let fs = common::open_image(bytes.clone());
+        let fs = image.open();
         let inode = fs.lookup_path("/hello.txt").unwrap();
-        let off = fs_erofs::inode::Inode::iloc(fs.superblock(), inode.nid) as usize;
+        let off = fs_erofs::inode::Inode::iloc(fs.superblock(), inode.nid);
         // `mode` is at inode offset 0x04 in both the compact and the
         // extended on-disk shapes.
-        bytes[off + 4..off + 6].copy_from_slice(&0o030000u16.to_le_bytes());
+        image.write(off + 4, &0o030000u16.to_le_bytes());
     }
-    let img = temp_image(&bytes);
+    let img = temp_image(image);
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
     let attr = stat_path(fs, "/hello.txt").expect("stat of a typeless inode still succeeds");
@@ -521,8 +521,7 @@ fn a_successful_call_clears_the_previous_failure() {
 fn mount_of_a_minimal_empty_image_still_works() {
     // Smallest thing mkfs will emit: a root directory with no children.
     // Guards against the ABI assuming at least one non-root inode.
-    let bytes = mkfs::build_image(dir(vec![]), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(vec![]), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
     let attr = stat_path(fs, "/").expect("stat / on an empty image");
@@ -535,7 +534,7 @@ fn two_mounts_of_the_same_image_are_independent() {
     // Handles are plain `Box`es; umounting one must not disturb the
     // other. This is the closest a test can get to proving the
     // free-once contract without invoking undefined behaviour.
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let a = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     let b = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!a.is_null() && !b.is_null());
@@ -553,8 +552,7 @@ fn big_file_attributes_match_the_bytes_written() {
     // rather than as a confusing read failure in capi_read.rs.
     let body = big_body();
     assert_eq!(body.len(), BIG_LEN);
-    let bytes = mkfs::build_image(dir(vec![("b", file(&body))]), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(vec![("b", file(&body))]), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null());
     assert_eq!(stat_path(fs, "/b").unwrap().size, BIG_LEN as u64);

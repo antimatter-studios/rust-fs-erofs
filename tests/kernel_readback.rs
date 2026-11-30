@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, ImageArtifact};
+use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::{fixture, guest_kernel_refusal, guest_kernel_report, sha256_hex};
 
@@ -105,9 +105,8 @@ fn kernel_mount_sample() -> (Vec<(String, Vec<u8>)>, mkfs::Node<'static>) {
 #[test]
 fn our_writer_image_kernel_mountable() {
     let (expected_files, tree) = kernel_mount_sample();
-    let img_bytes = mkfs::build_image(tree, 12).expect("build_image");
-    let (image, _guard) = common::stage_image("kernel-mount", &img_bytes);
-    let image = image.to_str().expect("utf-8 image path");
+    let img = DiskImage::build(tree, 12);
+    let image = img.path().to_str().expect("utf-8 image path");
     let report = guest_kernel_report(image, "our writer's image");
 
     let want: std::collections::BTreeMap<String, Vec<u8>> = expected_files.into_iter().collect();
@@ -169,13 +168,12 @@ fn our_writer_image_kernel_mountable() {
 #[test]
 fn a_damaged_superblock_is_refused_by_the_kernel() {
     let (_, tree) = kernel_mount_sample();
-    let mut img_bytes = mkfs::build_image(tree, 12).expect("build_image");
+    let img = DiskImage::build(tree, 12);
     // The superblock begins 1024 bytes in; its first four bytes are the
     // magic (EROFS_SUPER_MAGIC_V1).
-    img_bytes[1024..1028].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
-    let (image, _guard) = common::stage_image("kernel-refusal", &img_bytes);
+    img.write(1024, &[0xDE, 0xAD, 0xBE, 0xEF]);
     let said = guest_kernel_refusal(
-        image.to_str().expect("utf-8 image path"),
+        img.path().to_str().expect("utf-8 image path"),
         "a superblock with the magic overwritten",
     );
     assert!(
@@ -251,14 +249,14 @@ fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
 /// Build `mixed_run_files` with `mkfs.erofs <args>` in the guest, mount
 /// it, and return the files the kernel reads differently from the bytes
 /// they were built from, the number it read right, and the image.
-fn kernel_misreads(args: &[&str]) -> (Vec<String>, usize, ImageArtifact) {
+fn kernel_misreads(args: &[&str]) -> (Vec<String>, usize, DiskImage) {
     let files = mixed_run_files();
     let entries: Vec<(&str, mkfs::Node)> = files
         .iter()
         .map(|(name, data)| (name.as_str(), file(data)))
         .collect();
     let img = build_with_mkfs_erofs(args, &dir(entries));
-    let image = img.path.to_str().expect("utf-8 image path");
+    let image = img.path().to_str().expect("utf-8 image path");
     let report = guest_kernel_report(image, &format!("mkfs.erofs {}", args.join(" ")));
     let mut wrong = Vec::new();
     let mut read = 0;
@@ -314,7 +312,7 @@ fn the_kernel_reads_a_deduplicated_image_as_its_source() {
 fn the_kernel_misreads_exactly_the_files_this_crate_refuses() {
     let (kernel_wrong, _, image) =
         kernel_misreads(&["-b4096", "-zlz4hc", "-Eall-fragments,ztailpacking"]);
-    let fs = common::open_image_path(&image.path);
+    let fs = image.open();
     let mut refused = Vec::new();
     for (name, data) in mixed_run_files() {
         let inode = fs.lookup_path(&format!("/{name}")).expect("lookup");

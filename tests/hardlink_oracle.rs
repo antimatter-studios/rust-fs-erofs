@@ -181,7 +181,7 @@ fn link_counts_in_extended_inodes_agree_with_the_kernel() {
 /// tree described them. `fsck.erofs` must accept the image first.
 #[test]
 fn links_this_crate_writes_are_the_links_the_kernel_reads() {
-    use fs_erofs::mkfs::{self, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
+    use fs_erofs::mkfs::{Node, NodeMeta, DEFAULT_SYMLINK_MODE};
 
     let link = |target: &str| Node::HardLink {
         target: target.to_string(),
@@ -208,10 +208,9 @@ fn links_this_crate_writes_are_the_links_the_kernel_reads() {
             common::dir(many.iter().map(|n| (n.as_str(), link("many"))).collect()),
         ),
     ]);
-    let image = mkfs::build_image(tree, 12).expect("build");
     let dir = ScratchDir::new("writer-links");
     let image_path = dir.join("links.img");
-    std::fs::write(&image_path, &image).expect("write the image");
+    common::build_image_file(&image_path, tree, 12);
 
     let fsck = fs_erofs_test_support::oracle("fsck.erofs")
         .arg(&image_path)
@@ -248,7 +247,7 @@ fn links_this_crate_writes_are_the_links_the_kernel_reads() {
     assert_eq!(field("ino", "sym"), field("ino", "sym-link"));
     assert_ne!(field("ino", "a"), field("ino", "solo"));
 
-    let fs = common::open_image(image);
+    let fs = common::open_image_path(&image_path);
     for (path, inode) in {
         let root = fs.root_inode().expect("root");
         let mut paths = Vec::new();

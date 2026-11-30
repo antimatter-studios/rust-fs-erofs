@@ -1539,7 +1539,9 @@ fn real_cross_validation_paths() -> Vec<CrossValidationPath> {
 ///
 /// The pull-request gate reaches, unconditionally, a full run of a
 /// selection holding `tests/oracle_writer.rs`; that file still builds
-/// images with `mkfs::build_image` and runs `fsck.erofs` over them; and
+/// images with this crate's writer -- `DiskImage::build`, which is
+/// `mkfs::build_image_to` writing into a file -- and runs `fsck.erofs`
+/// over them; and
 /// the `oracle` tier, the one that exists to run it, still has a floor.
 #[test]
 fn the_pr_gate_still_hands_the_writers_images_to_fsck_erofs() {
@@ -1561,9 +1563,10 @@ fn the_pr_gate_still_hands_the_writers_images_to_fsck_erofs() {
     );
     let invokes_fsck = ["oracle", "(\"fsck.erofs\")"].concat();
     assert!(
-        writer.contains("mkfs::build_image(") && writer.contains(&invokes_fsck),
+        writer.contains("DiskImage::build(") && writer.contains(&invokes_fsck),
         "tests/{WRITER_CROSS_VALIDATION}.rs must build images with this crate's writer \
-         (mkfs::build_image) and run fsck.erofs over them through the oracle helper"
+         (DiskImage::build, over mkfs::build_image_to) and run fsck.erofs over them \
+         through the oracle helper"
     );
     assert!(
         writer.matches("#[test]").count() >= 5,

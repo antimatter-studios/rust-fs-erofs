@@ -7,7 +7,9 @@
 mod common;
 
 use common::errno::*;
-use common::{capi_fixture_image, capi_last_error, cchar_field_to_bytes, dir, file, temp_image};
+use common::{
+    capi_fixture_image, capi_last_error, cchar_field_to_bytes, dir, file, temp_image, DiskImage,
+};
 use fs_erofs::capi::*;
 use fs_erofs::mkfs;
 use std::ffi::CString;
@@ -29,7 +31,7 @@ struct Entry {
 }
 
 fn with_fixture(body: impl FnOnce(*mut fs_erofs_fs_t)) {
-    let img = temp_image(&capi_fixture_image());
+    let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "mount failed: {}", capi_last_error());
     body(fs);
@@ -207,8 +209,7 @@ fn an_empty_directory_ends_on_the_very_first_next() {
     // On disk it still holds "." and "..", both filtered out, so the
     // first `_dir_next` has to report end rather than the two synthetic
     // names.
-    let bytes = mkfs::build_image(dir(vec![("d", dir(vec![]))]), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(vec![("d", dir(vec![]))]), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
 
@@ -280,8 +281,7 @@ fn a_wide_directory_yields_every_entry_exactly_once() {
         .iter()
         .map(|n| (n.as_str(), file(n.as_bytes())))
         .collect();
-    let bytes = mkfs::build_image(dir(entries), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(entries), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
 
@@ -302,8 +302,7 @@ fn a_name_filling_the_dirent_buffer_stays_nul_terminated() {
     // name that leaves room for the terminator, and it is Linux's
     // NAME_MAX. The last array slot must hold the NUL, not a name byte.
     let long = "x".repeat(255);
-    let bytes = mkfs::build_image(dir(vec![(long.as_str(), file(b"n"))]), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(vec![(long.as_str(), file(b"n"))]), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
 
@@ -322,8 +321,7 @@ fn non_ascii_names_pass_through_byte_for_byte() {
     // beyond "whatever mkfs stored". Round-trip UTF-8 to prove no
     // lossy conversion happens on the way out.
     let name = "ünïcødé-ファイル.txt";
-    let bytes = mkfs::build_image(dir(vec![(name, file(b"u"))]), 12).unwrap();
-    let img = temp_image(&bytes);
+    let img = temp_image(DiskImage::build(dir(vec![(name, file(b"u"))]), 12));
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
 
@@ -428,24 +426,24 @@ fn dir_open_reports_a_corrupt_directory_as_eio() {
     // the inode itself parsed fine. A structurally broken directory is
     // neither "missing" nor "not a directory" -- it is a damaged
     // volume, which is the EIO bucket.
-    let mut bytes = capi_fixture_image();
+    let image = capi_fixture_image();
     let first_dirent = {
-        let fs = common::open_image(bytes.clone());
+        let fs = image.open();
         let root = fs.root_inode().unwrap();
         let bs = fs.superblock().block_size();
         // The root's entries are in its first block, or after the inode
         // when that one block is inline.
         if root.format.layout == fs_erofs::DataLayout::FlatInline && root.size < bs {
-            root.body_end(fs.superblock()) as usize
+            root.body_end(fs.superblock())
         } else {
-            (root.raw_u as u64 * bs) as usize
+            root.raw_u as u64 * bs
         }
     };
     // `nameoff` of the first entry, at byte 8 of the dirent: point it past
     // the end of the block to force `BadDirent` rather than a
     // plausible-looking listing.
-    bytes[first_dirent + 8..first_dirent + 10].copy_from_slice(&0xFFFFu16.to_le_bytes());
-    let img = temp_image(&bytes);
+    image.write(first_dirent + 8, &0xFFFFu16.to_le_bytes());
+    let img = temp_image(image);
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "{}", capi_last_error());
     let iter = open_dir(fs, "/");

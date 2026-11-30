@@ -10,54 +10,194 @@
 
 #![allow(dead_code)]
 
-use fs_core::BlockRead;
+use fs_core::{BlockRead, FileDevice};
 use fs_erofs::{mkfs, Filesystem};
-use fs_erofs_test_support::{copy_sparse_at, oracle, ScratchDir};
+use fs_erofs_test_support::{
+    assert_images_equal, copy_sparse_at, first_difference, image_len, oracle, read_image_region,
+    truncate_image, write_image_region, ScratchDir,
+};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-/// In-memory `BlockRead` impl backed by a `Vec<u8>`. Owned via
-/// `Mutex<Vec<u8>>` so the device is `Send + Sync`.
-pub struct MemDev(Mutex<Vec<u8>>);
+// ---- images on disk ---------------------------------------------------
+//
+// A DISK IMAGE LIVES ON DISK. This suite used to build every image into a
+// `Vec<u8>` and read it through an in-memory device, so each test held its
+// whole image -- up to 100 MiB here, and a copy for every damaged variant --
+// for as long as it ran, multiplied by every test libtest runs at once. A
+// file's bytes are the page cache's, which the kernel gives back under
+// pressure. So an image is built straight into a file in the scratch
+// directory (inside the repository, where the guest's tools can open it
+// too), read through a `FileDevice`, damaged by writing a region of the
+// file, and compared a mebibyte at a time. Memory holds only what a test is
+// looking at: a superblock, a block, a file's contents.
 
-impl MemDev {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        MemDev(Mutex::new(bytes))
+/// An EROFS image in a file of its own in the scratch directory, removed
+/// with the directory when dropped.
+pub struct DiskImage {
+    /// The image's file, for a tool or the kernel to open.
+    pub path: PathBuf,
+    _dir: ScratchDir,
+}
+
+impl DiskImage {
+    /// A new, empty file to build or copy an image into.
+    fn empty(tag: &str) -> DiskImage {
+        let dir = ScratchDir::new(tag);
+        let path = dir.join("image.img");
+        std::fs::File::create(&path).unwrap_or_else(|e| panic!("create {}: {e}", path.display()));
+        DiskImage { path, _dir: dir }
     }
 
-    /// Construct an `Arc<dyn BlockRead>` from raw bytes -- the shape
-    /// `Filesystem::open` wants.
-    pub fn arc(bytes: Vec<u8>) -> Arc<dyn BlockRead> {
-        Arc::new(MemDev::new(bytes))
+    /// Build `root` with this crate's writer, straight into a file.
+    #[track_caller]
+    pub fn build(root: mkfs::Node<'_>, blkszbits: u8) -> DiskImage {
+        DiskImage::try_build(root, blkszbits).expect("build image")
+    }
+
+    /// [`DiskImage::build`], answering the writer's refusal instead of
+    /// panicking on it.
+    pub fn try_build(root: mkfs::Node<'_>, blkszbits: u8) -> fs_erofs::Result<DiskImage> {
+        DiskImage::try_build_with(root, blkszbits, mkfs::BuildOptions::default())
+    }
+
+    /// Build `root` with `options`, straight into a file.
+    #[track_caller]
+    pub fn build_with(
+        root: mkfs::Node<'_>,
+        blkszbits: u8,
+        options: mkfs::BuildOptions,
+    ) -> DiskImage {
+        DiskImage::try_build_with(root, blkszbits, options).expect("build image")
+    }
+
+    /// [`DiskImage::build_with`], answering the writer's refusal.
+    pub fn try_build_with(
+        root: mkfs::Node<'_>,
+        blkszbits: u8,
+        options: mkfs::BuildOptions,
+    ) -> fs_erofs::Result<DiskImage> {
+        let image = DiskImage::empty("built");
+        let mut sink = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&image.path)
+            .unwrap_or_else(|e| panic!("open {}: {e}", image.path.display()));
+        mkfs::build_image_to(root, blkszbits, options, &mut sink)?;
+        Ok(image)
+    }
+
+    /// A small hand-made image -- a toy holding one structure, a few KiB --
+    /// written to a file so it is read the way every other image is.
+    pub fn from_bytes(bytes: &[u8]) -> DiskImage {
+        let image = DiskImage::empty("bytes");
+        std::fs::write(&image.path, bytes)
+            .unwrap_or_else(|e| panic!("write {}: {e}", image.path.display()));
+        image
+    }
+
+    /// A file of `len` zero bytes: no image at all, for a reader to refuse.
+    pub fn zeros(len: u64) -> DiskImage {
+        let image = DiskImage::empty("zeros");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&image.path)
+            .and_then(|f| f.set_len(len))
+            .unwrap_or_else(|e| panic!("size {} to {len}: {e}", image.path.display()));
+        image
+    }
+
+    /// An image someone else made at `path` (`mkfs.erofs`, a fixture), kept
+    /// alive by `dir`.
+    pub fn adopt(path: PathBuf, dir: ScratchDir) -> DiskImage {
+        DiskImage { path, _dir: dir }
+    }
+
+    /// The image's file, for a tool or the kernel to open.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The image's length in bytes.
+    pub fn len(&self) -> u64 {
+        image_len(&self.path)
+    }
+
+    /// Whether the image's file is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The image as a read-only device.
+    pub fn device(&self) -> Arc<dyn BlockRead> {
+        image_device(&self.path)
+    }
+
+    /// The image opened as a filesystem. Panics on a parse failure: a test
+    /// that expects one asks [`DiskImage::try_open`].
+    #[track_caller]
+    pub fn open(&self) -> Filesystem {
+        Filesystem::open(self.device()).expect("filesystem open")
+    }
+
+    /// The image opened as a filesystem, or the reader's refusal.
+    pub fn try_open(&self) -> fs_erofs::Result<Filesystem> {
+        Filesystem::open(self.device())
+    }
+
+    /// `len` bytes from `offset`: a structure, at most 1 MiB.
+    #[track_caller]
+    pub fn read(&self, offset: u64, len: usize) -> Vec<u8> {
+        read_image_region(&self.path, offset, len)
+    }
+
+    /// Overwrite `bytes` at `offset`: damage, or a hand-made field.
+    #[track_caller]
+    pub fn write(&self, offset: u64, bytes: &[u8]) {
+        write_image_region(&self.path, offset, bytes)
+    }
+
+    /// Cut the image to `len` bytes.
+    #[track_caller]
+    pub fn truncate(&self, len: u64) {
+        truncate_image(&self.path, len)
+    }
+
+    /// A copy of the image on disk, to damage without touching this one.
+    pub fn copy(&self) -> DiskImage {
+        DiskImage::copy_of(&self.path)
+    }
+
+    /// A copy of the image file at `path` (a committed fixture), to damage
+    /// without touching the original.
+    pub fn copy_of(path: &Path) -> DiskImage {
+        let (path, dir) = damaged_copy("copy", path);
+        DiskImage::adopt(path, dir)
+    }
+
+    /// Whether `other` holds exactly these bytes, compared a mebibyte at a
+    /// time.
+    pub fn same_as(&self, other: &DiskImage) -> bool {
+        first_difference(&self.path, &other.path).is_none()
+    }
+
+    /// Fail, saying where, unless `other` holds exactly these bytes.
+    #[track_caller]
+    pub fn assert_same_as(&self, other: &DiskImage, context: &str) {
+        assert_images_equal(&self.path, &other.path, context)
     }
 }
 
-impl BlockRead for MemDev {
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
-        let v = self.0.lock().unwrap();
-        let s = offset as usize;
-        let e = s + buf.len();
-        if e > v.len() {
-            return Err(fs_core::Error::ShortRead {
-                offset,
-                want: buf.len(),
-                got: v.len().saturating_sub(s),
-            });
-        }
-        buf.copy_from_slice(&v[s..e]);
-        Ok(())
-    }
-    fn size_bytes(&self) -> u64 {
-        self.0.lock().unwrap().len() as u64
-    }
-}
-
-/// Open an EROFS image given as raw bytes. Panics on parse failure --
-/// integration tests are expected to feed valid images here.
-pub fn open_image(bytes: Vec<u8>) -> Filesystem {
-    Filesystem::open(MemDev::arc(bytes)).expect("filesystem open")
+/// Build `root` with this crate's writer straight into a new file at `path`,
+/// for a test that names where its image goes (a tool's argument, a guest
+/// path).
+#[track_caller]
+pub fn build_image_file(path: &Path, root: mkfs::Node<'_>, blkszbits: u8) {
+    let mut sink =
+        std::fs::File::create(path).unwrap_or_else(|e| panic!("create {}: {e}", path.display()));
+    mkfs::build_image_to(root, blkszbits, mkfs::BuildOptions::default(), &mut sink)
+        .expect("build image");
 }
 
 /// Open an EROFS image from a file path, read as the filesystem asks for it.
@@ -66,8 +206,8 @@ pub fn open_image_path(path: &Path) -> Filesystem {
 }
 
 /// An image file as a read-only device that holds none of it in memory.
-pub fn file_device(path: &Path) -> fs_core::FileDevice {
-    fs_core::FileDevice::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
+pub fn file_device(path: &Path) -> FileDevice {
+    FileDevice::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
 }
 
 /// [`file_device`] in the shape `Filesystem::open` wants.
@@ -214,14 +354,14 @@ pub fn run_mkfs_erofs(extra_args: &[&str], out_path: &Path, source_dir: &Path) -
 }
 
 /// Build an EROFS image with `mkfs.erofs` from an in-memory Node tree
-/// plus an args list. Returns the path to the image on disk, which tests
-/// read a region at a time (#302).
+/// plus an args list, and return it as the file `mkfs.erofs` wrote, which
+/// tests read a region at a time (#302).
 ///
 /// THE SOURCE TREE AND THE IMAGE LIVE INSIDE THIS REPOSITORY, under the
 /// scratch directory, because that is the only tree the guest can see.
 /// A `tempfile::tempdir()` under /tmp -- which is what this used to do
 /// -- is a path `mkfs.erofs` in the guest cannot open.
-pub fn build_with_mkfs_erofs(args: &[&str], tree: &mkfs::Node<'static>) -> ImageArtifact {
+pub fn build_with_mkfs_erofs(args: &[&str], tree: &mkfs::Node<'static>) -> DiskImage {
     let dir = ScratchDir::new("mkfs");
     let src = dir.join("src");
     let img = dir.join("out.img");
@@ -233,17 +373,7 @@ pub fn build_with_mkfs_erofs(args: &[&str], tree: &mkfs::Node<'static>) -> Image
             args, result.status_code, result.stderr, result.stdout
         );
     }
-    ImageArtifact {
-        path: img,
-        _guard: dir,
-    }
-}
-
-/// A built image's path, alongside the scratch directory that keeps it
-/// there until this is dropped.
-pub struct ImageArtifact {
-    pub path: PathBuf,
-    _guard: ScratchDir,
+    DiskImage::adopt(img, dir)
 }
 
 #[derive(Debug)]
@@ -251,16 +381,6 @@ pub struct RunResult {
     pub status_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
-}
-
-/// Write `bytes` into the scratch directory and return the path, plus
-/// the guard that deletes it. Inside the repository, so the guest can
-/// read it.
-pub fn stage_image(tag: &str, bytes: &[u8]) -> (PathBuf, ScratchDir) {
-    let dir = ScratchDir::new(tag);
-    let path = dir.join("image.img");
-    std::fs::write(&path, bytes).expect("write image");
-    (path, dir)
 }
 
 // ---- C ABI (capi) test helpers ----------------------------------------
@@ -409,27 +529,24 @@ pub fn capi_fixture_tree() -> mkfs::Node<'static> {
     ])
 }
 
-/// Render [`capi_fixture_tree`] to image bytes with 4 KiB blocks.
-pub fn capi_fixture_image() -> Vec<u8> {
-    mkfs::build_image(capi_fixture_tree(), 12).expect("build capi fixture image")
+/// Render [`capi_fixture_tree`] to an image file with 4 KiB blocks.
+pub fn capi_fixture_image() -> DiskImage {
+    DiskImage::build(capi_fixture_tree(), 12)
 }
 
-/// An image parked in a temp dir, with its path pre-converted to the
-/// `CString` that `fs_erofs_mount` wants. Dropping it removes the file,
-/// so tests must hold it for as long as the mount lives.
+/// An image, with its path pre-converted to the `CString` that
+/// `fs_erofs_mount` wants. Dropping it removes the file, so tests must hold
+/// it for as long as the mount lives.
 pub struct TempImage {
-    _dir: tempfile::TempDir,
+    pub image: DiskImage,
     pub path: std::ffi::CString,
 }
 
-/// Write `bytes` to a fresh temp dir and return a handle to it.
-pub fn temp_image(bytes: &[u8]) -> TempImage {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let p = dir.path().join("erofs.img");
-    std::fs::write(&p, bytes).expect("write temp image");
-    let path =
-        std::ffi::CString::new(p.to_str().expect("utf-8 temp path")).expect("no NUL in path");
-    TempImage { _dir: dir, path }
+/// Hand `image` to the C ABI by path.
+pub fn temp_image(image: DiskImage) -> TempImage {
+    let path = std::ffi::CString::new(image.path().to_str().expect("utf-8 image path"))
+        .expect("no NUL in path");
+    TempImage { image, path }
 }
 
 /// Read this thread's `fs_erofs_last_error()` as an owned `String`.
@@ -464,19 +581,21 @@ pub fn cchar_field_to_bytes(field: &[std::os::raw::c_char]) -> Vec<u8> {
 /// the reader verifies at open (#52). No-op when the image does not set
 /// `EROFS_FEATURE_COMPAT_SB_CHKSUM`. Span and algorithm as
 /// `Superblock::verify_checksum`: CRC32C from the superblock to the end of
-/// its block, checksum field zeroed, no final XOR.
-pub fn reseal_superblock(img: &mut [u8]) {
-    const SB: usize = 1024;
-    let compat = u32::from_le_bytes(img[SB + 0x08..SB + 0x0C].try_into().unwrap());
+/// its block, checksum field zeroed, no final XOR. Reads and writes the
+/// superblock's block alone.
+pub fn reseal_superblock(image: &DiskImage) {
+    const SB: u64 = 1024;
+    let head = image.read(SB, 0x10);
+    let compat = u32::from_le_bytes(head[0x08..0x0C].try_into().unwrap());
     if compat & fs_erofs::EROFS_FEATURE_COMPAT_SB_CHKSUM == 0 {
         return;
     }
-    let block_size = 1usize << img[SB + 0x0C];
+    let block_size = 1u64 << head[0x0C];
     let want_len = block_size - SB % block_size;
-    let mut span = img[SB..SB + want_len].to_vec();
+    let mut span = image.read(SB, want_len as usize);
     span[4..8].fill(0);
     let crc = crc32c::crc32c(&span) ^ 0xFFFF_FFFF;
-    img[SB + 0x04..SB + 0x08].copy_from_slice(&crc.to_le_bytes());
+    image.write(SB + 0x04, &crc.to_le_bytes());
 }
 
 /// Forty files alternating compressible and random runs of uneven

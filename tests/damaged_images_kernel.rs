@@ -24,7 +24,7 @@ mod common;
 
 use common::{
     build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files, open_image_path,
-    ImageArtifact,
+    DiskImage,
 };
 use fs_erofs::layout::DataLayout;
 use fs_erofs::{Filesystem, Inode, ZMap};
@@ -225,7 +225,7 @@ fn judge(what: &str, healthy: &Path, damage: impl FnOnce(&Path)) -> Vec<String> 
 
 /// A healthy image, checked clean by `fsck.erofs` and read in full by
 /// the kernel and this crate, which agree on every file's bytes.
-fn healthy(args: &[&str]) -> ImageArtifact {
+fn healthy(args: &[&str]) -> DiskImage {
     let img = build_with_mkfs_erofs(args, &tree());
     let path = img.path.to_str().expect("utf-8 image path");
     assert_fsck_clean(path, &format!("healthy {args:?}"));

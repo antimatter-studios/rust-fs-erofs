@@ -12,7 +12,6 @@ mod common;
 
 use cli_support::*;
 use common::{dir, file, open_image_path};
-use fs_erofs::mkfs;
 use std::path::Path;
 
 /// `mkfs.erofs ARGS... OUTPUT SOURCE`, with a fresh output path.
@@ -348,7 +347,8 @@ fn the_tool_and_the_library_build_the_same_tree() {
         ("one.txt", file(b"one")),
         ("two.txt", file(b"two two")),
     ]);
-    let direct = common::open_image(mkfs::build_image(tree, 12).unwrap());
+    let direct_image = common::DiskImage::build(tree, 12);
+    let direct = direct_image.open();
     let src = scratch("same-src");
     write_tree(
         &src,

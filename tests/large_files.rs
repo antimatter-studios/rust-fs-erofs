@@ -1,31 +1,58 @@
 //! Multi-megabyte file round-trips. Uses a deterministic PRNG so the
 //! test is reproducible without storing megabytes of expected bytes.
 //!
-//! The 100 MB case allocates ~300 MB peak
-//! (plaintext + image + read-back buffer) and would slow down a fast
-//! `cargo test` cycle.
+//! The image is built into a file, and the expected bytes are generated
+//! again a mebibyte at a time to compare against, so the 100 MB case
+//! holds the file's contents once at a time -- in the tree while it is
+//! built, then in the read-back buffer -- and never the image.
 
 mod common;
 
-use common::{dir, file, open_image};
+use common::{dir, DiskImage};
 use fs_erofs::mkfs;
 
-/// xorshift64 PRNG -- deterministic, keeps the test cheap.
-fn fill_pseudo_random(buf: &mut [u8], seed: u64) {
-    let mut x = if seed == 0 {
-        0xdead_beef_cafe_babe
-    } else {
-        seed
-    };
-    for chunk in buf.chunks_mut(8) {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        let bytes = x.to_le_bytes();
-        for (i, b) in chunk.iter_mut().enumerate() {
-            *b = bytes[i];
+/// xorshift64 PRNG -- deterministic, keeps the test cheap. Filling one
+/// buffer, or several in turn whose lengths are multiples of 8, gives the
+/// same stream.
+struct PseudoRandom(u64);
+
+impl PseudoRandom {
+    fn new(seed: u64) -> Self {
+        PseudoRandom(if seed == 0 {
+            0xdead_beef_cafe_babe
+        } else {
+            seed
+        })
+    }
+
+    fn fill(&mut self, buf: &mut [u8]) {
+        for chunk in buf.chunks_mut(8) {
+            let x = &mut self.0;
+            *x ^= *x << 13;
+            *x ^= *x >> 7;
+            *x ^= *x << 17;
+            let bytes = x.to_le_bytes();
+            for (i, b) in chunk.iter_mut().enumerate() {
+                *b = bytes[i];
+            }
         }
     }
+}
+
+fn fill_pseudo_random(buf: &mut [u8], seed: u64) {
+    PseudoRandom::new(seed).fill(buf);
+}
+
+/// An image of one regular file, `/big.bin`, holding `payload`. The
+/// payload moves into the tree rather than being copied.
+fn one_file_image(payload: Vec<u8>) -> DiskImage {
+    let big = mkfs::Node::File {
+        mode: mkfs::DEFAULT_FILE_MODE,
+        data: payload,
+        meta: mkfs::NodeMeta::default(),
+        xattrs: Vec::new(),
+    };
+    DiskImage::build(dir(vec![("big.bin", big)]), 12)
 }
 
 /// Build an image of one file of size `n_bytes`, read it all back,
@@ -34,16 +61,23 @@ fn round_trip_size(n_bytes: usize, seed: u64) {
     let mut payload = vec![0u8; n_bytes];
     fill_pseudo_random(&mut payload, seed);
 
-    let img = mkfs::build_image(dir(vec![("big.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = one_file_image(payload);
+    let fs = img.open();
     let inode = fs.lookup_path("/big.bin").unwrap();
     assert_eq!(inode.size as usize, n_bytes);
     let mut buf = vec![0u8; n_bytes];
     fs.read_file(&inode, 0, &mut buf).unwrap();
-    assert_eq!(buf.len(), payload.len());
-    // Use chunked compare so failure messages don't dump megabytes.
-    for (i, (a, b)) in buf.iter().zip(payload.iter()).enumerate() {
-        assert_eq!(a, b, "byte {i} differs");
+    assert_eq!(buf.len(), n_bytes);
+    // Use chunked compare so failure messages don't dump megabytes, and
+    // the expected bytes are generated a mebibyte at a time.
+    let mut expected = PseudoRandom::new(seed);
+    let mut want = vec![0u8; 1 << 20];
+    for (part, got) in buf.chunks(want.len()).enumerate() {
+        let want = &mut want[..got.len()];
+        expected.fill(want);
+        for (i, (a, b)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(a, b, "byte {} differs", part * (1 << 20) + i);
+        }
     }
 }
 
@@ -81,8 +115,8 @@ fn partial_reads_at_offsets() {
     let n_bytes = 1 * 1024 * 1024;
     let mut payload = vec![0u8; n_bytes];
     fill_pseudo_random(&mut payload, 0xfeed_face_cafe_babe);
-    let img = mkfs::build_image(dir(vec![("big.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("big.bin", common::file(&payload))]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/big.bin").unwrap();
 
     // Spot-check at block boundaries and mid-block.

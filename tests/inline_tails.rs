@@ -11,8 +11,8 @@
 
 mod common;
 
-use common::{dir, file, open_image};
-use fs_erofs::mkfs::{self, BuildOptions, Compression, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
+use common::{dir, file, DiskImage};
+use fs_erofs::mkfs::{BuildOptions, Compression, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
 use fs_erofs::DataLayout;
 
 fn symlink(target: &str) -> Node<'static> {
@@ -38,9 +38,8 @@ fn noise(len: usize, seed: u64) -> Vec<u8> {
 
 #[test]
 fn a_symlink_target_is_inline() {
-    let fs = open_image(
-        mkfs::build_image(dir(vec![("sh", symlink("/system/bin/toybox"))]), 12).unwrap(),
-    );
+    let image = DiskImage::build(dir(vec![("sh", symlink("/system/bin/toybox"))]), 12);
+    let fs = image.open();
     let link = fs.lookup_path("/sh").unwrap();
     assert_eq!(link.format.layout, DataLayout::FlatInline);
     assert_eq!(
@@ -56,13 +55,11 @@ fn a_directory_tail_is_inline_and_every_entry_reads_back() {
         .iter()
         .map(|n| (n.as_str(), file(n.as_bytes())))
         .collect());
-    let fs = open_image(
-        mkfs::build_image(
-            dir(vec![("small", dir(vec![("a", file(b"a"))])), ("big", big)]),
-            12,
-        )
-        .unwrap(),
+    let image = DiskImage::build(
+        dir(vec![("small", dir(vec![("a", file(b"a"))])), ("big", big)]),
+        12,
     );
+    let fs = image.open();
     let small = fs.lookup_path("/small").unwrap();
     assert_eq!(small.format.layout, DataLayout::FlatInline);
     assert!(small.size < 4096);
@@ -83,7 +80,8 @@ fn a_directory_tail_is_inline_and_every_entry_reads_back() {
 #[test]
 fn a_large_files_last_partial_block_is_inline() {
     let data = noise(10_000, 1);
-    let fs = open_image(mkfs::build_image(dir(vec![("f", file(&data))]), 12).unwrap());
+    let image = DiskImage::build(dir(vec![("f", file(&data))]), 12);
+    let fs = image.open();
     let f = fs.lookup_path("/f").unwrap();
     assert_eq!(f.format.layout, DataLayout::FlatInline);
     let mut buf = vec![0u8; data.len()];
@@ -101,8 +99,8 @@ fn a_file_stored_uncompressed_by_the_compressor_has_its_tail_inline() {
         threads: 1,
         ..BuildOptions::default()
     };
-    let fs =
-        open_image(mkfs::build_image_with(dir(vec![("f", file(&data))]), 12, options).unwrap());
+    let image = DiskImage::build_with(dir(vec![("f", file(&data))]), 12, options);
+    let fs = image.open();
     let f = fs.lookup_path("/f").unwrap();
     assert_eq!(f.format.layout, DataLayout::FlatInline);
     let mut buf = vec![0u8; data.len()];
@@ -128,10 +126,10 @@ fn a_tree_of_small_inodes_takes_a_block_per_files_whole_block_and_little_else() 
             )
         })
         .collect());
-    let img = mkfs::build_image(tree, 12).unwrap();
+    let img = DiskImage::build(tree, 12);
     let blocks = img.len() / 4096;
     assert!(blocks < 300, "{blocks} blocks");
-    let fs = open_image(img);
+    let fs = img.open();
     assert_eq!(
         fs.read_symlink_target(&fs.lookup_path("/d123/link").unwrap())
             .unwrap(),
@@ -156,10 +154,10 @@ fn inline_tails_fill_the_room_earlier_metadata_blocks_left() {
             )
         })
         .collect());
-    let img = mkfs::build_image(tree, 12).unwrap();
+    let img = DiskImage::build(tree, 12);
     let blocks = img.len() / 4096;
     assert!(blocks <= 104, "{blocks} blocks");
-    let fs = open_image(img);
+    let fs = img.open();
     for (i, n) in names.iter().enumerate() {
         let inode = fs.lookup_path(&format!("/{n}")).unwrap();
         let mut buf = vec![0u8; inode.size as usize];

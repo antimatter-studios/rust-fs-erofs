@@ -12,12 +12,12 @@
 
 mod common;
 
-use common::{reseal_superblock, stage_image, MemDev};
+use common::{reseal_superblock, DiskImage};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, inspect_xattrs, Geometry, XattrEvidence,
 };
 use fs_erofs::xattr::resolve_full_name;
-use fs_erofs_test_support::{guest_kernel_read, mkfs_from_guest_tree, read_small_file, ScratchDir};
+use fs_erofs_test_support::{guest_kernel_read, mkfs_from_guest_tree, ScratchDir};
 use std::collections::BTreeMap;
 
 const STAGE: &str = r#"
@@ -86,16 +86,16 @@ PY
         .collect()
 }
 
-fn geometry(bytes: &[u8]) -> Geometry {
-    inspect_superblock(&MemDev::new(bytes.to_vec()))
+fn geometry(image: &DiskImage) -> Geometry {
+    inspect_superblock(&*image.device())
         .geometry()
         .expect("geometry")
 }
 
-fn evidence(bytes: &[u8], geometry: &Geometry, nid: u64) -> XattrEvidence {
-    let source = MemDev::new(bytes.to_vec());
-    let inode = inspect_inode(&source, geometry, nid).inode.expect("inode");
-    inspect_xattrs(&source, geometry, &inode)
+fn evidence(image: &DiskImage, geometry: &Geometry, nid: u64) -> XattrEvidence {
+    let source = image.device();
+    let inode = inspect_inode(&*source, geometry, nid).inode.expect("inode");
+    inspect_xattrs(&*source, geometry, &inode)
 }
 
 fn user_attrs(evidence: &XattrEvidence) -> BTreeMap<Vec<u8>, Vec<u8>> {
@@ -109,17 +109,16 @@ fn user_attrs(evidence: &XattrEvidence) -> BTreeMap<Vec<u8>, Vec<u8>> {
 
 #[test]
 fn xattrs_read_as_the_kernel_lists_them_and_damage_costs_only_the_damaged_entry() {
-    let dir = ScratchDir::new("xattr-primitive");
-    let healthy_path = dir.join("healthy.img");
+    let scratch = ScratchDir::new("xattr-primitive");
+    let healthy_path = scratch.join("healthy.img");
     let built = mkfs_from_guest_tree(&healthy_path, STAGE, &["-b4096", "-x1"]);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    // A handful of attribute-carrying files, so a small image; the damage
-    // cases edit copies of it in memory.
-    let healthy = read_small_file(&healthy_path);
+    // The damage cases edit copies of it on disk.
+    let healthy = DiskImage::adopt(healthy_path.clone(), scratch);
     let geometry = geometry(&healthy);
 
     let kernel = kernel_attrs(&healthy_path);
@@ -140,17 +139,17 @@ fn xattrs_read_as_the_kernel_lists_them_and_damage_costs_only_the_damaged_entry(
         pair.entries.iter().any(|e| e.shared_id.is_some()),
         "fixture: pair-a's common attribute is shared"
     );
-    let pair_inode = inspect_inode(&MemDev::new(healthy.clone()), &geometry, truth["pair-a"].0)
+    let pair_inode = inspect_inode(&*healthy.device(), &geometry, truth["pair-a"].0)
         .inode
         .unwrap();
     // The first shared id, after the 12-byte inline xattr header.
     let shared_id_at =
-        (geometry.inode_offset(pair_inode.nid) + u64::from(pair_inode.on_disk_size) + 12) as usize;
+        geometry.inode_offset(pair_inode.nid) + u64::from(pair_inode.on_disk_size) + 12;
 
     // Solo's second inline entry claims a 255-byte name; pair-a's shared
     // id points past the image.
-    let second = solo.entries[1].offset as usize;
-    let cases: [(&str, &str, usize, &[u8]); 2] = [
+    let second = solo.entries[1].offset;
+    let cases: [(&str, &str, u64, &[u8]); 2] = [
         ("an inline entry", "solo", second, &[255]),
         (
             "a shared id",
@@ -161,15 +160,14 @@ fn xattrs_read_as_the_kernel_lists_them_and_damage_costs_only_the_damaged_entry(
     ];
     let mut problems = Vec::new();
     for (what, hit, at, with) in cases {
-        let mut bytes = healthy.clone();
-        bytes[at..at + with.len()].copy_from_slice(with);
+        let damaged = healthy.copy();
+        damaged.write(at, with);
         // A small image keeps its metadata in the first block, which the
         // superblock checksum covers: resealed, so the kernel judges the
         // attribute and not the checksum.
-        reseal_superblock(&mut bytes);
-        let (image, _guard) = stage_image("xattr-damage", &bytes);
-        for (path, nid, kernel) in kernel_attrs(&image) {
-            let ours = evidence(&bytes, &geometry, nid);
+        reseal_superblock(&damaged);
+        for (path, nid, kernel) in kernel_attrs(damaged.path()) {
+            let ours = evidence(&damaged, &geometry, nid);
             let kept = user_attrs(&ours);
             for (name, value) in &kept {
                 if truth[&path].1.get(name) != Some(value) {

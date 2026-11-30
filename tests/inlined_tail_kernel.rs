@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{dir, open_image_path};
+use common::{dir, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs::superblock::EROFS_FEATURE_INCOMPAT_ZTAILPACKING;
 use fs_erofs_test_support::{guest_kernel_read, sha256_hex};
@@ -30,23 +30,21 @@ fn an_inlined_tail_sets_its_feature_and_the_kernel_reads_it() {
             target_pcluster_blocks: 1,
         })
     };
-    let feature = |img: &[u8]| {
-        let (path, _guard) = common::stage_image("tail", img);
-        let fs = open_image_path(&path);
+    let feature = |img: &DiskImage| {
+        let fs = img.open();
         fs.superblock().feature_incompat & EROFS_FEATURE_INCOMPAT_ZTAILPACKING != 0
     };
 
-    let plain = mkfs::build_image(
+    let plain = DiskImage::build(
         dir(vec![(
             "f",
             node(mkfs::CompressedIndexFormat::Legacy, false),
         )]),
         12,
-    )
-    .unwrap();
+    );
     assert!(!feature(&plain), "no tail was inlined");
 
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             (
                 "legacy-tail",
@@ -58,12 +56,13 @@ fn an_inlined_tail_sets_its_feature_and_the_kernel_reads_it() {
             ),
         ]),
         12,
-    )
-    .unwrap();
+    );
     assert!(feature(&img), "a tail was inlined");
 
-    let (path, _guard) = common::stage_image("tail", &img);
-    let out = guest_kernel_read(path.to_str().unwrap(), r#"cd "$MNT" && sha256sum -- *"#);
+    let out = guest_kernel_read(
+        img.path().to_str().unwrap(),
+        r#"cd "$MNT" && sha256sum -- *"#,
+    );
     assert!(
         out.status.success(),
         "{}",
