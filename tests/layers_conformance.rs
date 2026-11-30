@@ -2,22 +2,24 @@
 //!
 //! `check_healthy` and `check_damaged` (fs_core::layers::conformance) hold
 //! `ErofsVolume` to the contract of each layer, and the salvage set
-//! (`conformance::salvage::run`) holds `ErofsSalvage` to the salvage
-//! verbs' five rules, over images this crate's builder writes with one
-//! structure damaged per copy. Conformance proves the shape of the
+//! (`conformance::salvage::run_sources`) holds `ErofsSalvage` to the
+//! salvage verbs' five rules, over an image this crate's builder writes into
+//! a file, with one structure damaged per case: an `Overlay` of the damage
+//! on that file, so no image is held in memory. Conformance proves the shape of the
 //! contract; whether the layers read EROFS correctly is the kernel's call,
 //! in tests/layers_kernel.rs.
 
 mod common;
 
 use common::{dir, file, DiskImage};
-use fs_core::layers::conformance::salvage::{self, Damaged, Driver, Evidence};
+use fs_core::layers::conformance::salvage::{self, DamagedSource, Evidence, Overlay, SourceDriver};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
 use fs_core::layers::{DamageKind, Extent, OpenVolume};
 use fs_core::BlockRead;
 use fs_erofs::layers::{ErofsSalvage, ErofsVolume};
 use fs_erofs::primitives::inspect_superblock;
-use fs_erofs::{mkfs, Inode};
+use fs_erofs::{mkfs, Filesystem, Inode};
+use std::sync::Arc;
 
 const BLOCK: usize = 4096;
 
@@ -48,82 +50,79 @@ fn tree() -> mkfs::Node<'static> {
     ])
 }
 
-/// The healthy image as the salvage kit's `Driver` takes it: a `Vec`.
-/// rust-fs-core 0.5.1's kit has no other form; its `SourceDriver`, which
-/// reads images from files, ships in 0.5.2, and this suite moves to it then.
-fn healthy() -> Vec<u8> {
-    mkfs::build_image(tree(), 12).expect("build_image")
+/// The healthy image, in a file.
+fn healthy() -> DiskImage {
+    DiskImage::build(tree(), 12)
 }
 
-/// `bytes` written to a file, read as any image is.
-fn on_disk(bytes: &[u8]) -> DiskImage {
-    DiskImage::from_bytes(bytes)
+fn inode_of(image: &DiskImage, path: &str) -> Inode {
+    image.open().lookup_path(path).expect("lookup")
 }
 
-fn inode_of(bytes: &[u8], path: &str) -> Inode {
-    let image = on_disk(bytes);
-    let fs = image.open();
-    fs.lookup_path(path).expect("lookup")
+/// The salvage set's driver. It owns the files its sources read: the healthy
+/// image, and the one damage an overlay cannot make, a shorter file.
+struct Erofs {
+    healthy: DiskImage,
+    truncated: DiskImage,
 }
 
-/// The damaged copies: each loses one structure, and each must leave its
-/// evidence on the salvage path while the strict reader refuses it.
-fn damaged() -> Vec<Damaged> {
-    let healthy = healthy();
-    let geometry = inspect_superblock(&*on_disk(&healthy).device())
-        .geometry()
-        .expect("geometry");
+impl Erofs {
+    fn new() -> Self {
+        let healthy = healthy();
+        let truncated = healthy.copy();
+        truncated.truncate(healthy.len() - 2 * BLOCK as u64);
+        Erofs { healthy, truncated }
+    }
+}
+
+/// The damaged sources: each loses one structure, and each must leave its
+/// evidence on the salvage path while the strict reader refuses it. Each is
+/// an `Overlay` of its damage on the healthy file, but for the cut-off one.
+fn damaged(erofs: &Erofs, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
+    let over = || Overlay::new(Arc::clone(healthy));
+    let geometry = inspect_superblock(&**healthy).geometry().expect("geometry");
     let mut out = Vec::new();
 
-    let mut magic = healthy.clone();
-    magic[1024..1028].fill(0);
-    out.push(Damaged::new(
+    out.push(DamagedSource::new(
         "superblock magic destroyed",
-        magic,
+        Arc::new(over().patch(1024, [0u8; 4])),
         Evidence::Damage(DamageKind::Signature),
     ));
 
-    let mut checksum = healthy.clone();
-    checksum[1024 + 0x40] ^= 0xFF;
-    out.push(Damaged::new(
+    let name = erofs.healthy.read(1024 + 0x40, 1)[0];
+    out.push(DamagedSource::new(
         "superblock checksum mismatch",
-        checksum,
+        Arc::new(over().patch(1024 + 0x40, [name ^ 0xFF])),
         Evidence::Damage(DamageKind::Checksum),
     ));
 
-    let wide = inode_of(&healthy, "/wide");
-    let mut directory = healthy.clone();
-    let at = wide.raw_u as usize * BLOCK;
-    directory[at..at + BLOCK].fill(0xFF);
-    out.push(Damaged::new(
+    let wide = inode_of(&erofs.healthy, "/wide");
+    let at = u64::from(wide.raw_u) * BLOCK as u64;
+    out.push(DamagedSource::new(
         "a directory block destroyed",
-        directory,
+        Arc::new(over().patch(at, vec![0xFF; BLOCK])),
         Evidence::Damage(DamageKind::Malformed),
     ));
 
-    let big = inode_of(&healthy, "/big.bin");
-    let mut moved = healthy.clone();
-    let at = geometry.inode_offset(big.nid) as usize;
-    moved[at + 0x10..at + 0x14].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
-    out.push(Damaged::new(
+    let big = inode_of(&erofs.healthy, "/big.bin");
+    let at = geometry.inode_offset(big.nid);
+    out.push(DamagedSource::new(
         "a file's blocks moved past the source",
-        moved,
+        Arc::new(over().patch(at + 0x10, 0x00FF_FFFFu32.to_le_bytes())),
         Evidence::BrokenWalk,
     ));
 
-    let mut truncated = healthy.clone();
-    truncated.truncate(healthy.len() - 2 * BLOCK);
-    out.push(Damaged::new(
+    out.push(DamagedSource::new(
         "the image's last blocks cut off",
-        truncated,
+        erofs.truncated.device(),
         Evidence::Damage(DamageKind::Missing),
     ));
 
-    let data = big.raw_u as u64 * BLOCK as u64;
+    let data = u64::from(big.raw_u) * BLOCK as u64;
     out.push(
-        Damaged::new(
+        DamagedSource::new(
             "a sector of file data unreadable",
-            healthy.clone(),
+            Arc::clone(healthy),
             Evidence::Damage(DamageKind::Unreadable),
         )
         .unreadable(Extent::new(data + 512, 512)),
@@ -131,9 +130,7 @@ fn damaged() -> Vec<Damaged> {
     out
 }
 
-struct Erofs;
-
-impl Driver for Erofs {
+impl SourceDriver for Erofs {
     type Adapter = ErofsSalvage;
     type StrictError = String;
 
@@ -148,21 +145,8 @@ impl Driver for Erofs {
         })
     }
 
-    fn strict(&self, source: &dyn BlockRead) -> Result<(), String> {
-        // `Filesystem::open` takes an owned device and `source` is
-        // borrowed, so it is copied to a file a mebibyte at a time.
-        let copy = DiskImage::zeros(0);
-        let mut chunk = vec![0u8; 1 << 20];
-        let mut at = 0;
-        while at < source.size_bytes() {
-            let n = chunk.len().min((source.size_bytes() - at) as usize);
-            source
-                .read_at(at, &mut chunk[..n])
-                .map_err(|e| e.to_string())?;
-            copy.write(at, &chunk[..n]);
-            at += n as u64;
-        }
-        let fs = copy.try_open().map_err(|e| e.to_string())?;
+    fn strict(&self, source: Arc<dyn BlockRead>) -> Result<(), String> {
+        let fs = Filesystem::open(source).map_err(|e| e.to_string())?;
         let mut queue = vec![fs.root_inode().map_err(|e| e.to_string())?];
         while let Some(dir) = queue.pop() {
             for entry in fs.read_dir(&dir).map_err(|e| e.to_string())? {
@@ -182,23 +166,23 @@ impl Driver for Erofs {
         Ok(())
     }
 
-    fn healthy(&self) -> Vec<u8> {
-        healthy()
+    fn healthy(&self) -> Arc<dyn BlockRead> {
+        self.healthy.device()
     }
 
-    fn damaged(&self) -> Vec<Damaged> {
-        damaged()
+    fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
+        damaged(self, healthy)
     }
 }
 
 #[test]
 fn the_salvage_adapter_conforms() {
-    salvage::run(&Erofs).assert_conforms();
+    salvage::run_sources(&Erofs::new()).assert_conforms();
 }
 
 #[test]
 fn a_healthy_volume_passes_every_layer_check() {
-    let image = DiskImage::build(tree(), 12);
+    let image = healthy();
     let volume = ErofsVolume::open(image.device()).expect("open");
     let mut expected = vec![
         Expected::file("/hello.txt", b"hello\n"),
@@ -217,12 +201,13 @@ fn a_healthy_volume_passes_every_layer_check() {
 
 #[test]
 fn every_damaged_volume_opened_for_salvage_passes_the_volume_and_primitive_checks() {
-    for case in damaged() {
+    let erofs = Erofs::new();
+    let healthy = erofs.healthy.device();
+    for case in damaged(&erofs, &healthy) {
         if !case.unreadable.is_empty() {
             continue; // A file has no unreadable ranges; the salvage set covers them.
         }
-        let image = on_disk(&case.image);
-        let volume = ErofsVolume::open_for_salvage(image.device()).expect("salvage open");
+        let volume = ErofsVolume::open_for_salvage(case.source).expect("salvage open");
         let report = check_damaged(&volume, &Limits::default());
         assert!(report.passed(), "[{}] {report}", case.name);
     }
