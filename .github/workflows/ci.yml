@@ -108,6 +108,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
+  # Keep the shared guest within the runner’s 4 GiB per-job limit.
+  FLTH_SHARED_MEMORY: 2G
   # Declare conditional jobs to core's static ci-gate contract. This permits
   # their scheduling condition only -- fixtures is skipped for a change to
   # documentation alone, and the heavy jobs below on a lower layer of a

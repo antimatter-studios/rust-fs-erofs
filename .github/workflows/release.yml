@@ -11,6 +11,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
+  # Keep the shared guest within the runner’s 4 GiB per-job limit.
+  FLTH_SHARED_MEMORY: 2G
 
 jobs:
   test-gate:
