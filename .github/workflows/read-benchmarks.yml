@@ -52,6 +52,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: The rust-fs-core sibling, at chores.yml's pin
+        run: |
+          set -euo pipefail
+          url="$(sed -n 's/^  FS_CORE_URL: *//p' chores.yml)"
+          ref="$(sed -n 's/^  FS_CORE_REF: *//p' chores.yml)"
+          [ -n "$url" ] && [ -n "$ref" ] || { echo "::error::no FS_CORE_URL/FS_CORE_REF in chores.yml" >&2; exit 1; }
+          git init --quiet ../rust-fs-core
+          git -C ../rust-fs-core remote add origin "$url"
+          git -C ../rust-fs-core fetch --quiet --depth 1 origin "$ref"
+          git -C ../rust-fs-core checkout --quiet FETCH_HEAD
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
@@ -109,12 +119,7 @@ jobs:
           mkdir "$work/docs"
           cp docs/features.md "$work/docs/"
           cp -R features.d "$work/"
-          core_ref="$(sed -n 's/^  FS_CORE_REF: \(v[0-9.]*\)$/\1/p' chores.yml)"
-          test -n "$core_ref"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://raw.githubusercontent.com/antimatter-studios/rust-fs-core/$core_ref/scripts/features-gather.sh" \
-            --output "$work/features-gather.sh"
-          FS_CORE_CALLER="$work" bash "$work/features-gather.sh" Unreleased
+          FS_CORE_CALLER="$work" bash ../rust-fs-core/scripts/features-gather.sh Unreleased
           # These links point at sources which are outside the published site.
           sed -e "s|](../features.d/README.md)|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/features.d/README.md)|g" \
               -e "s|](../CHANGELOG.md)|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/CHANGELOG.md)|g" \
