@@ -28,7 +28,7 @@ libfuzzer-sys = "0.4"
 rust-fs-erofs = { path = ".." }
 # By exact version, as in the parent crate; a local path override goes in
 # a gitignored .cargo/config.toml `[patch.crates-io]`, never here.
-rust-fs-core = { version = "=0.5.2", features = ["layers"] }
+rust-fs-core = { version = "=0.5.1", features = ["layers"] }
 
 [[bin]]
 name = "image"
@@ -64,3 +64,7 @@ path = "fuzz_targets/inline_xattrs.rs"
 test = false
 doc = false
 bench = false
+
+# TEMPORARY: replace with =0.5.2 when published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
