@@ -1614,6 +1614,7 @@ mod tests {
     use super::*;
     use crate::test_device::MemDev as SliceDevice;
 
+    // A toy of 8 KiB (a root directory), damaged a structure at a time: stays in memory.
     fn image() -> Vec<u8> {
         let root = crate::mkfs::Node::Dir {
             mode: crate::mkfs::DEFAULT_DIR_MODE,
@@ -1732,6 +1733,7 @@ mod tests {
         assert!(Geometry::hypothesis(256, 1, 0, 1 << 20).is_none());
     }
 
+    // A toy of about 24 KiB (two files), damaged a structure at a time: stays in memory.
     fn tree_image() -> Vec<u8> {
         use crate::mkfs::{Node, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE};
         let file = |data: Vec<u8>| Node::File {
@@ -1855,6 +1857,7 @@ mod tests {
         assert!(evidence.findings[0].detail.contains("the source ends"));
     }
 
+    // A toy under 64 KiB (400 small files), damaged a structure at a time: stays in memory.
     fn wide_image() -> Vec<u8> {
         use crate::mkfs::{Node, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE};
         let mut entries = std::collections::BTreeMap::new();
