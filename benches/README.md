@@ -89,3 +89,20 @@ The C backend is an explicit feature and is absent from the default build.
 `lz4_flex` is MIT; the C reference uses `lzzzz` 2.0.0 (MIT) and its bundled
 liblz4 (BSD-2-Clause). The EROFS driver has no runtime-selected codec or
 dynamic C-library dependency.
+
+## Read benchmarks and features on Pages
+
+The **EROFS read benchmarks** workflow runs on relevant pull requests and
+every push to `main`. It validates independently built images and byte
+checks every file before timing. Each setting reports 20 samples and a 95%
+confidence interval for sequential throughput with a warm OS page cache.
+The report compares each setting with the latest matching benchmark
+configuration and runner hardware class in the history.
+
+The workflow keeps a JSON history on persistent self-hosted runners and
+checkpoints it as an Actions artifact so a different runner can continue
+the series. The checkpoint remains available for 90 days. Runs on pull
+requests generate the pages for inspection. On `main`, the workflow
+publishes the generated benchmarks and feature catalog when repository
+Settings → Pages uses **GitHub Actions** as its source. The published
+artifact contains only the Markdown and rendered HTML.
