@@ -99,10 +99,13 @@ confidence interval for sequential throughput with a warm OS page cache.
 The report compares each setting with the latest matching benchmark
 configuration and runner hardware class in the history.
 
-The workflow keeps a JSON history on persistent self-hosted runners and
-checkpoints it as an Actions artifact so a different runner can continue
-the series. The checkpoint remains available for 90 days. Runs on pull
-requests generate the pages for inspection. On `main`, the workflow
-publishes the generated benchmarks and feature catalog when repository
-Settings → Pages uses **GitHub Actions** as its source. The published
-artifact contains only the Markdown and rendered HTML.
+Runs on `main` always use the repository's self-hosted runners, never a
+GitHub-hosted one, so the series is measured on one kind of hardware. The
+JSON history is kept in those runners' cache server, which drops an entry
+nobody has used for 30 days. Each run also checkpoints it as an Actions
+artifact, available for 90 days, and merges the two copies before it
+measures. Runs on pull requests generate the pages for inspection and do
+not read or write the history. On `main`, the workflow publishes a front
+page, the benchmarks and the feature catalog when repository Settings →
+Pages uses **GitHub Actions** as its source. The published site contains
+only the Markdown and rendered HTML.
