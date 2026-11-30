@@ -10,7 +10,9 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, stage_image, MemDev};
+use fs_erofs_test_support::{read_image_region, write_image_region};
+
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{inspect_inode, inspect_superblock, Geometry, InodeEvidence};
 use fs_erofs_test_support::guest_kernel_read;
 use std::collections::BTreeMap;
@@ -111,12 +113,12 @@ const PATHS: [&str; 12] = [
     "zlate/l2.txt",
 ];
 
-fn inspect(bytes: &[u8], geometry: &Geometry, nid: u64) -> InodeEvidence {
-    inspect_inode(&MemDev::new(bytes.to_vec()), geometry, nid)
+fn inspect(image: &std::path::Path, geometry: &Geometry, nid: u64) -> InodeEvidence {
+    inspect_inode(&file_device(image), geometry, nid)
 }
 
-fn geometry(bytes: &[u8]) -> Geometry {
-    inspect_superblock(&MemDev::new(bytes.to_vec()))
+fn geometry(image: &std::path::Path) -> Geometry {
+    inspect_superblock(&file_device(image))
         .geometry()
         .expect("geometry")
 }
@@ -127,12 +129,12 @@ fn geometry(bytes: &[u8]) -> Geometry {
 fn every_inode_the_kernel_loads_decodes_as_the_kernel_reports_it() {
     for args in [&["-b4096"][..], &["-b4096", "-Eforce-inode-extended"][..]] {
         let img = build_with_mkfs_erofs(args, &tree());
-        let geometry = geometry(&img.bytes);
+        let geometry = geometry(&img.path);
         let stats = kernel_stats(&img.path, &PATHS);
         for (path, stat) in &stats {
             let (ino, mode, uid, gid, nlink, size) =
                 stat.unwrap_or_else(|| panic!("{args:?} {path}: the kernel cannot stat it"));
-            let evidence = inspect(&img.bytes, &geometry, ino);
+            let evidence = inspect(&img.path, &geometry, ino);
             assert!(
                 evidence.findings.is_empty(),
                 "{args:?} {path} (nid {ino}): {:#?}",
@@ -159,7 +161,7 @@ fn every_inode_the_kernel_loads_decodes_as_the_kernel_reports_it() {
 #[test]
 fn every_inode_the_kernel_refuses_has_a_finding() {
     let img = build_with_mkfs_erofs(&["-b4096"], &tree());
-    let geometry = geometry(&img.bytes);
+    let geometry = geometry(&img.path);
     let stats = kernel_stats(&img.path, &PATHS);
     let nid = |path: &str| stats[path].expect("healthy").0;
     // A small file whose inode lies past the checksummed first block.
@@ -168,7 +170,7 @@ fn every_inode_the_kernel_refuses_has_a_finding() {
         .find(|path| geometry.inode_offset(nid(path)) >= geometry.block_size)
         .expect("fixture: some late inode lies past the first block");
     let target = nid(target_path);
-    let at = geometry.inode_offset(target) as usize;
+    let at = geometry.inode_offset(target);
 
     type Damage = (&'static str, fn(&mut [u8]));
     let damages: [Damage; 3] = [
@@ -184,16 +186,17 @@ fn every_inode_the_kernel_refuses_has_a_finding() {
     ];
     let mut problems = Vec::new();
     for (what, damage) in damages {
-        let mut bytes = img.bytes.clone();
-        damage(&mut bytes[at..at + 64]);
-        let (image, _guard) = stage_image("inode-damage", &bytes);
+        let (image, _guard) = damaged_copy("inode-damage", &img.path);
+        let mut inode = read_image_region(&image, at, 64);
+        damage(&mut inode);
+        write_image_region(&image, at, &inode);
         let kernel = kernel_stats(&image, &PATHS);
         if kernel[target_path].is_some() {
             problems.push(format!("[{what}] the kernel still loads the damaged inode"));
         }
         for path in PATHS {
             let Some(stat) = kernel[path] else { continue };
-            let evidence = inspect(&bytes, &geometry, stat.0);
+            let evidence = inspect(&image, &geometry, stat.0);
             if !evidence.findings.is_empty() {
                 problems.push(format!(
                     "[{what}] {path}: the kernel loads it, and the evidence finds {:?}",
@@ -201,7 +204,7 @@ fn every_inode_the_kernel_refuses_has_a_finding() {
                 ));
             }
         }
-        let evidence = inspect(&bytes, &geometry, target);
+        let evidence = inspect(&image, &geometry, target);
         if evidence.findings.is_empty() {
             problems.push(format!(
                 "[{what}] the kernel refuses {target_path} and there is no finding"

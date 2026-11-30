@@ -12,7 +12,7 @@
 
 use fs_core::BlockRead;
 use fs_erofs::{mkfs, Filesystem};
-use fs_erofs_test_support::{oracle, ScratchDir};
+use fs_erofs_test_support::{copy_sparse_at, oracle, ScratchDir};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -62,9 +62,26 @@ pub fn open_image(bytes: Vec<u8>) -> Filesystem {
 
 /// Open an EROFS image from a file path, read as the filesystem asks for it.
 pub fn open_image_path(path: &Path) -> Filesystem {
-    let device =
-        fs_core::FileDevice::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
-    Filesystem::open(Arc::new(device)).expect("filesystem open")
+    Filesystem::open(image_device(path)).expect("filesystem open")
+}
+
+/// An image file as a read-only device that holds none of it in memory.
+pub fn file_device(path: &Path) -> fs_core::FileDevice {
+    fs_core::FileDevice::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
+}
+
+/// [`file_device`] in the shape `Filesystem::open` wants.
+pub fn image_device(path: &Path) -> Arc<dyn BlockRead> {
+    Arc::new(file_device(path))
+}
+
+/// A sparse copy of the image at `source` for a test to damage, plus the
+/// guard that deletes it. Inside the repository, so the guest can read it.
+pub fn damaged_copy(tag: &str, source: &Path) -> (PathBuf, ScratchDir) {
+    let dir = ScratchDir::new(tag);
+    let path = dir.join("image.img");
+    copy_sparse_at(source, &path, 0);
+    (path, dir)
 }
 
 // ---- mkfs::Node tree builders -----------------------------------------
@@ -197,8 +214,8 @@ pub fn run_mkfs_erofs(extra_args: &[&str], out_path: &Path, source_dir: &Path) -
 }
 
 /// Build an EROFS image with `mkfs.erofs` from an in-memory Node tree
-/// plus an args list. Returns the rendered image bytes, and a path to
-/// the image on disk for tools (fsck/dump) that want one.
+/// plus an args list. Returns the path to the image on disk, which tests
+/// read a region at a time (#302).
 ///
 /// THE SOURCE TREE AND THE IMAGE LIVE INSIDE THIS REPOSITORY, under the
 /// scratch directory, because that is the only tree the guest can see.
@@ -216,19 +233,15 @@ pub fn build_with_mkfs_erofs(args: &[&str], tree: &mkfs::Node<'static>) -> Image
             args, result.status_code, result.stderr, result.stdout
         );
     }
-    let bytes = std::fs::read(&img).expect("read built image");
     ImageArtifact {
-        bytes,
         path: img,
         _guard: dir,
     }
 }
 
-/// Wraps the bytes of a built image alongside the scratch directory
-/// keeping its on-disk twin alive for tools (fsck/dump) that want a
-/// path. The bytes alone outlive the guard.
+/// A built image's path, alongside the scratch directory that keeps it
+/// there until this is dropped.
 pub struct ImageArtifact {
-    pub bytes: Vec<u8>,
     pub path: PathBuf,
     _guard: ScratchDir,
 }

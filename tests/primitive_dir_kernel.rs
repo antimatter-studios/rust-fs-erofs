@@ -9,7 +9,9 @@
 
 mod common;
 
-use common::{build_with_mkfs_erofs, dir, file, stage_image, MemDev};
+use fs_erofs_test_support::fill_image_region;
+
+use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{
     inspect_directory, inspect_inode, inspect_superblock, DirBlockEvidence, Geometry,
 };
@@ -71,14 +73,14 @@ fn listing(blocks: &[DirBlockEvidence]) -> Listing {
         .collect()
 }
 
-fn geometry(bytes: &[u8]) -> Geometry {
-    inspect_superblock(&MemDev::new(bytes.to_vec()))
+fn geometry(image: &std::path::Path) -> Geometry {
+    inspect_superblock(&file_device(image))
         .geometry()
         .expect("geometry")
 }
 
-fn directory(bytes: &[u8], geometry: &Geometry, nid: u64) -> Vec<DirBlockEvidence> {
-    let source = MemDev::new(bytes.to_vec());
+fn directory(image: &std::path::Path, geometry: &Geometry, nid: u64) -> Vec<DirBlockEvidence> {
+    let source = file_device(image);
     let inode = inspect_inode(&source, geometry, nid)
         .inode
         .expect("the directory's inode decodes");
@@ -95,10 +97,10 @@ fn kernel_nid(image: &std::path::Path, path: &str) -> u64 {
 #[test]
 fn every_directory_lists_its_entries_as_the_kernel_lists_them() {
     let img = build_with_mkfs_erofs(&["-b4096"], &tree());
-    let geometry = geometry(&img.bytes);
+    let geometry = geometry(&img.path);
     for path in [".", "wide", "small", "small/b"] {
         let nid = kernel_nid(&img.path, path);
-        let blocks = directory(&img.bytes, &geometry, nid);
+        let blocks = directory(&img.path, &geometry, nid);
         assert!(
             blocks.iter().all(|b| b.findings.is_empty()),
             "{path}: {:#?}",
@@ -111,19 +113,17 @@ fn every_directory_lists_its_entries_as_the_kernel_lists_them() {
 #[test]
 fn a_destroyed_directory_block_keeps_exactly_the_entries_the_kernel_still_finds() {
     let img = build_with_mkfs_erofs(&["-b4096"], &tree());
-    let geometry = geometry(&img.bytes);
+    let geometry = geometry(&img.path);
     let wide = kernel_nid(&img.path, "wide");
-    let healthy = directory(&img.bytes, &geometry, wide);
+    let healthy = directory(&img.path, &geometry, wide);
     assert!(
         healthy.len() >= 3,
         "fixture: /wide has {} blocks",
         healthy.len()
     );
 
-    let mut bytes = img.bytes.clone();
-    let first = healthy[0].offset as usize;
-    bytes[first..first + geometry.block_size as usize].fill(0xFF);
-    let (image, _guard) = stage_image("dir-damage", &bytes);
+    let (image, _guard) = damaged_copy("dir-damage", &img.path);
+    fill_image_region(&image, healthy[0].offset, geometry.block_size, 0xFF);
 
     // Every name the healthy directory held, looked up by the kernel.
     let mut script = String::from("while IFS= read -r n; do\n");
@@ -144,7 +144,7 @@ fn a_destroyed_directory_block_keeps_exactly_the_entries_the_kernel_still_finds(
         })
         .collect();
 
-    let damaged = directory(&bytes, &geometry, wide);
+    let damaged = directory(&image, &geometry, wide);
     assert!(
         !damaged[0].findings.is_empty() && damaged[0].entries.is_empty(),
         "the destroyed block: {:?}",
