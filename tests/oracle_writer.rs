@@ -8,9 +8,7 @@
 //! tool was not on PATH -- two layers of silence over the one check here
 //! that is not this crate marking its own homework.
 
-mod common;
-
-use common::{dir, file, open_image_path, DiskImage};
+use crate::common::{dir, file, open_image_path, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::oracle;
 fn run_fsck(path: &std::path::Path) -> (Option<i32>, String, String) {

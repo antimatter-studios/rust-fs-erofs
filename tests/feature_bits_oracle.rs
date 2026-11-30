@@ -20,8 +20,7 @@
 //! constant on before opening a pull request (#53) -- and then spent a
 //! while `#[ignore]`d, which is the same silence with a flag on it.
 
-mod common;
-use common::{materialize_tree, run_mkfs_erofs};
+use crate::common::{materialize_tree, run_mkfs_erofs};
 use fs_erofs_test_support::{read_image_region, ScratchDir};
 
 use fs_erofs::mkfs;
@@ -240,7 +239,7 @@ fn compression_configurations_set_compr_cfgs_and_still_read() {
             EROFS_FEATURE_INCOMPAT_COMPR_CFGS,
             "{args:?} should add COMPR_CFGS to the compressed baseline"
         );
-        let fs = common::open_image_path(&dir.path().join(format!("{label}.img")));
+        let fs = crate::common::open_image_path(&dir.path().join(format!("{label}.img")));
         assert_eq!(
             fs.superblock().u1,
             algorithm,

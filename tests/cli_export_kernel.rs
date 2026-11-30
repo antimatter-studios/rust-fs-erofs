@@ -1,8 +1,6 @@
 //! Bounded exports from reference images, checked against Linux and fsck.erofs.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_core::FileDevice;
 use fs_erofs::{DataLayout, Filesystem, Inode};
 use fs_erofs_test_support::{

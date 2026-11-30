@@ -5,9 +5,7 @@
 //! length names, and malformed-image refusal (panics MUST NOT escape
 //! parsing -- we wrap each parse in `catch_unwind`).
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::{mkfs, Error, Filesystem};
 use std::collections::BTreeMap;
 
@@ -250,7 +248,7 @@ fn corrupt_root_nid_is_handled_no_panic() {
     // Set root_nid to a wildly out-of-range value.
     img.write(1024 + 0x0E, &0xFFFFu16.to_le_bytes());
     // Resealed, so the error comes from the root nid and not the checksum.
-    common::reseal_superblock(&img);
+    crate::common::reseal_superblock(&img);
     let res: std::thread::Result<fs_erofs::Result<()>> = std::panic::catch_unwind(move || {
         let fs = Filesystem::open(img.device())?;
         fs.root_inode().map(|_| ())

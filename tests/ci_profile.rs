@@ -41,12 +41,9 @@
 //!
 //! # Why this is an integration test and not a module under `src/`
 //!
-//! Cargo discovers `tests/*.rs` on its own, so there is no declaration
-//! anywhere that can be deleted to switch this off. A guard living as a
-//! file under `src/` behind a `#[cfg(test)] mod` line has no such
-//! protection: lose the one line and the file stays, compiles into
-//! nothing, and asserts nothing, with no lint to say so. That happened
-//! once already on a sibling repository's version of this fix.
+//! The tier selector checks that every integration test source is declared
+//! in `tests/main.rs` or has its own Cargo target. Dropping the module
+//! declaration while leaving this file fails tier selection.
 //!
 //! # The other half: does the debug run actually ask anything
 //!
@@ -1524,9 +1521,23 @@ fn real_selection_holds_writer(selection: &str) -> bool {
         "scripts/test-targets.sh {selection} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8_lossy(&out.stdout)
+    let args = String::from_utf8_lossy(&out.stdout);
+    let filter = format!("{WRITER_CROSS_VALIDATION}::");
+    let (targets, filters) = args
+        .split_once("\n--\n")
+        .expect("tier selection must supply libtest arguments");
+    if !targets
         .lines()
-        .any(|line| line.trim() == WRITER_CROSS_VALIDATION)
+        .zip(targets.lines().skip(1))
+        .any(|pair| pair == ("--test", "integration"))
+    {
+        return false;
+    }
+    if matches!(selection, "unit" | "all") {
+        !filters.lines().any(|line| line == filter)
+    } else {
+        filters.lines().any(|line| line == filter)
+    }
 }
 
 fn real_cross_validation_paths() -> Vec<CrossValidationPath> {

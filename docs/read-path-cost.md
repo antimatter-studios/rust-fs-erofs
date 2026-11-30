@@ -63,7 +63,7 @@ the first touch of each block, which nothing can remove.
 ## How to take the measurement again
 
 ```sh
-cargo test --release --test read_path_cost -- --nocapture
+cargo test --release --test integration -- read_path_cost:: --nocapture
 ```
 
 It builds its own fixture, so it never skips.

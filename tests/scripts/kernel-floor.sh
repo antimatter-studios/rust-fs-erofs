@@ -33,11 +33,13 @@ floor="$floors"
 
 declared=0
 files=0
-for target in $(bash scripts/test-targets.sh kernel); do
-    [ "$target" = --test ] && continue
+selection="$(bash scripts/test-targets.sh kernel)" || exit 1
+while IFS= read -r filter; do
+    [[ "$filter" = *:: ]] || continue
+    module="${filter%::}"
     files=$((files + 1))
-    declared=$((declared + $(grep -c '#\[test\]' "tests/$target.rs")))
-done
+    declared=$((declared + $(grep -c '#\[test\]' "tests/$module.rs")))
+done <<< "$selection"
 if [ "$files" -gt 0 ] && [ "$declared" -gt 0 ]; then ok; else
     bad "scripts/test-targets.sh kernel selected $files files holding $declared tests"
 fi

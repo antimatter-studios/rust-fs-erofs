@@ -35,8 +35,7 @@
 //! and measured. That makes the numbers reproducible on any machine and
 //! keeps the test from skipping on a fresh clone.
 
-mod common;
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_erofs::{mkfs, Filesystem};

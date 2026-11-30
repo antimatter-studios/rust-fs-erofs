@@ -3,11 +3,8 @@
 //! kernel reads hashes to what `fs.erofs read` returns, and every symlink
 //! target the kernel reports is the one `fs.erofs ls` lists.
 
-mod cli_support;
-mod common;
-
-use cli_support::*;
-use common::{build_with_mkfs_erofs, dir, file, symlink};
+use crate::cli_support::*;
+use crate::common::{build_with_mkfs_erofs, dir, file, symlink};
 use fs_erofs_test_support::{guest_kernel_report, sha256_hex};
 
 #[test]

@@ -4,9 +4,7 @@
 //! its source, the symlink and the FIFO are what they were, and the names of
 //! the hardlinked file are one inode with that many links.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_erofs_test_support::{guest_kernel_link_report, guest_kernel_report, sha256_hex};
 
 #[test]

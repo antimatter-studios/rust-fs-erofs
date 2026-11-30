@@ -1,7 +1,5 @@
 //! Shared recursive export versus the mounted kernel and erofs-utils extractor.
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_core::FileDevice;
 use fs_erofs::{DataLayout, Filesystem, Inode};
 use fs_erofs_test_support::{

@@ -2,6 +2,7 @@
 name = "rust-fs-erofs"
 version = "0.6.0"
 edition = "2021"
+autotests = false
 license = "MIT"
 description = "Pure-Rust EROFS (Enhanced Read-Only File System) reader and writer. Clean-room implementation; reads mkfs.erofs 1.9 images (LZ4/LZMA/DEFLATE/ZSTD, compacted-2B, ztailpacking, fragments, dedupe, big_pcluster), and refuses rather than misreads the shapes it cannot vouch for and produces fsck.erofs-clean output."
 repository = "https://github.com/antimatter-studios/rust-fs-erofs"
@@ -137,6 +138,20 @@ saphyr = "0.0.12"
 sha2 = "0.10"
 xattr = "1.6.1"
 
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+# Each installs a different global allocator. The peak counter also
+# measures the entire process and needs every other test out of it.
+[[test]]
+name = "lookup_allocations"
+path = "tests/lookup_allocations.rs"
+
+[[test]]
+name = "streaming_memory"
+path = "tests/streaming_memory.rs"
+
 [[bench]]
 name = "erofs_lz4hc"
 harness = false
@@ -155,6 +170,9 @@ lto = true
 codegen-units = 1
 opt-level = 3
 panic = "unwind"
+
+[profile.test]
+debug = "line-tables-only"
 
 [profile.test-opt]
 inherits = "release"

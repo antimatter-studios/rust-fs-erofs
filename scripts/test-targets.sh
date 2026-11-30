@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
 # test-targets.sh unit|images|oracle|kernel|android|all — print the `cargo test`
-# target arguments for one tier of the suite.
+# target and libtest arguments for one tier of the suite.
 #
-#   unit    the library, the binaries, and every tests/*.rs that reaches
+#   unit    the library, the binaries, and every test module that reaches
 #           neither a fixture nor the VM: no tool, no kernel, no harness
 #   images  the tests that read a fixture but need no VM — everything a
 #           host without KVM (GitHub's arm64 runners) can still run
-#   oracle  every tests/*.rs that runs an erofs-utils tool (in the VM)
-#   kernel  every tests/*.rs that mounts one of our images with the real
+#   oracle  every test module that runs an erofs-utils tool (in the VM)
+#   kernel  every test module that mounts one of our images with the real
 #           kernel (in the VM)
-#   all     every target the four tiers above cover, in one selection:
+#   all     every test the four tiers above cover, in one selection:
 #           what `chore test:native` runs once as the whole suite. NOT
 #           `cargo test` with no arguments, which would also pick up
 #           `android` and fail on a fixture that machine cannot have
@@ -46,38 +46,59 @@ HOST='test-disks|fixture\(env!|oracle\(|assert_fsck_clean\(|mkfs_from_guest_tree
 VM='oracle\(|assert_fsck_clean\(|mkfs_from_guest_tree\(|guest_kernel_|_mkfs_erofs\('
 TOOL='oracle\(|assert_fsck_clean\(|mkfs_from_guest_tree\(|_mkfs_erofs\('
 KERNEL='guest_kernel_'
-# Named, not derived: it is the one suite defined by a fixture nobody can
-# ship rather than by what it calls.
 ANDROID=oracle_android
 
 tier="${1:-}"
-args=()
+case "$tier" in
+    unit|images|oracle|kernel|android|all) ;;
+    *) echo "usage: test-targets.sh unit|images|oracle|kernel|android|all" >&2; exit 2 ;;
+esac
+
+cargo_args=(--test integration)
+filters=()
+case "$tier" in
+    unit) cargo_args+=(--lib --bins); filters+=(--skip needs_host::) ;;
+    all) cargo_args+=(--lib --bins) ;;
+esac
+
 for f in "$REPO"/tests/*.rs; do
-    name="$(basename "$f" .rs)"
-    if [ "$name" = "$ANDROID" ]; then
-        [ "$tier" = android ] && args+=(--test "$name")
-        continue
+    name="${f##*/}"
+    name="${name%.rs}"
+    case "$name" in
+        main) continue ;;
+        lookup_allocations|streaming_memory)
+            case "$tier" in unit|all) cargo_args+=(--test "$name") ;; esac
+            continue
+            ;;
+    esac
+    if ! grep -Fxq "mod $name;" "$REPO/tests/main.rs"; then
+        echo "test-targets.sh: declare tests/$name.rs in tests/main.rs" >&2
+        exit 1
     fi
+
+    if [ "$name" = "$ANDROID" ]; then
+        file_tier=android
+    elif grep -qE "$KERNEL" "$f"; then
+        file_tier=kernel
+    elif grep -qE "$TOOL" "$f"; then
+        file_tier=oracle
+    elif grep -qE "$HOST" "$f" && ! grep -qE "$VM" "$f"; then
+        file_tier=images
+    else
+        file_tier=unit
+    fi
+
+    # Positive filters would also remove the library and binary unit tests.
+    # Exclude the other modules when those targets are part of the tier.
     case "$tier" in
-        all) args+=(--test "$name") ;;
-        unit) grep -qE "$HOST" "$f" || args+=(--test "$name") ;;
-        images)
-            if grep -qE "$HOST" "$f" && ! grep -qE "$VM" "$f"; then
-                args+=(--test "$name")
-            fi
-            ;;
-        oracle)
-            if grep -qE "$TOOL" "$f" && ! grep -qE "$KERNEL" "$f"; then
-                args+=(--test "$name")
-            fi
-            ;;
-        kernel) grep -qE "$KERNEL" "$f" && args+=(--test "$name") ;;
-        android) ;;
-        *) echo "usage: test-targets.sh unit|images|oracle|kernel|android|all" >&2; exit 2 ;;
+        unit) [ "$file_tier" = unit ] || filters+=(--skip "$name::") ;;
+        all) [ "$file_tier" != android ] || filters+=(--skip "$name::") ;;
+        *) [ "$file_tier" != "$tier" ] || filters+=("$name::") ;;
     esac
 done
-case "$tier" in
-    unit) printf '%s\n' --lib --bins "${args[@]}" -- --skip needs_host:: ;;
-    all) printf '%s\n' --lib --bins "${args[@]}" ;;
-    *) printf '%s\n' "${args[@]}" ;;
-esac
+
+if [ "${#filters[@]}" -eq 0 ]; then
+    echo "test-targets.sh: no filters for $tier" >&2
+    exit 1
+fi
+printf '%s\n' "${cargo_args[@]}" -- "${filters[@]}"

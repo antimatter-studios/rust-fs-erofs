@@ -6,9 +6,7 @@
 //! These read every file back through this crate's reader;
 //! `oracle_writer.rs` has `fsck.erofs` and the kernel read the same shapes.
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{BuildOptions, Compression, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
 use fs_erofs::{DataLayout, Filesystem, ZMap};
 use std::io::Cursor;

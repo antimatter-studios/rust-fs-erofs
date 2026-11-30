@@ -458,7 +458,7 @@ tasks:
   # cargo's result lines, so the counter here would read zero for a tier
   # that ran everything.
   test:unit:
-    desc: 'Tests that need no tool, no fixture and no VM: the library, the binaries, and every tests/*.rs that reaches none of them'
+    desc: 'Tests that need no tool, no fixture and no VM: the library, the binaries, and integration modules that reach none of them'
     # In the DEBUG profile, which is the point: overflow-checks are on
     # here and off in release, and EXPECT_OVERFLOW_CHECKS=1 arms
     # overflow_checks::the_build_the_gate_asked_to_check_does_check in
@@ -516,7 +516,7 @@ tasks:
     # for a run that never reached scripts/test.sh.
     cmds:
       - scripts/tools.sh --check
-      - '../rust-fs-core/scripts/tier.sh test:oracle oracle 900 80000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh oracle) -- --show-output'
+      - '../rust-fs-core/scripts/tier.sh test:oracle oracle 900 80000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh oracle) --show-output'
       # 90: the 87 measured before the tools, plus tests/cli_mkfs_oracle.rs
       # and tests/cli_fs_oracle.rs's eight, less a margin. Only goes up.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 90'
@@ -535,7 +535,7 @@ tasks:
       # (main at a25af53 printed 404 lines, 30,253 bytes in CI run 44689909094;
       # each stacked test file measured in the harness guest, its section of the
       # tier's output). The budget leaves about 5% for the next test.
-      - '../rust-fs-core/scripts/tier.sh test:kernel kernel 670 55800 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh kernel) -- --show-output'
+      - '../rust-fs-core/scripts/tier.sh test:kernel kernel 670 55800 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh kernel) --show-output'
     # 5: the 3 measured on main at ca0c577 (CI run 36351672753) -- the
     # third being the readlink kernel oracle #139 added -- plus the two
     # #125 added: the deduplicated images read back through the kernel,
@@ -712,7 +712,7 @@ tasks:
       # (#244). Quiet, libtest prints a row of dots per test binary and
       # keeps the `running N tests` and `test result:` lines test-floor.sh
       # counts, and a failure still prints its name and output.
-      - '../rust-fs-core/scripts/tier.sh "test:native (whole suite, release)" suite 900 50000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all) -- --quiet'
+      - '../rust-fs-core/scripts/tier.sh "test:native (whole suite, release)" suite 900 50000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all) --quiet'
       # #239 adds one declared preservation test to the 528-case floor (#235).
       # #240 adds one declared export policy test.
       # #233 adds one declared damaged-tree export test.

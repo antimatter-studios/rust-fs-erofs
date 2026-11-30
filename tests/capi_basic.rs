@@ -8,10 +8,8 @@
 //! downstream consumers that link `libfs_erofs.a` against
 //! `include/fs_erofs.h`.
 
-mod common;
-
-use common::errno::*;
-use common::{
+use crate::common::errno::*;
+use crate::common::{
     big_body, capi_fixture_image, capi_last_error, cchar_field_to_bytes, dir, file, temp_image,
     DiskImage, BIG_LEN, HELLO, LINK_TARGET, LONG_LINK_TARGET_LEN, OWNED_GID, OWNED_MTIME,
     OWNED_UID,
@@ -253,7 +251,7 @@ fn volume_info_copies_a_label_and_nul_terminates_it() {
     let image = capi_fixture_image();
     let label = b"EROFSVOL";
     image.write(1088, label);
-    common::reseal_superblock(&image);
+    crate::common::reseal_superblock(&image);
     let img = temp_image(image);
 
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
@@ -273,7 +271,7 @@ fn volume_info_truncates_a_full_width_label_to_keep_the_terminator() {
     let image = capi_fixture_image();
     let label = b"ABCDEFGHIJKLMNOP"; // exactly 16 bytes, no NUL
     image.write(1088, label);
-    common::reseal_superblock(&image);
+    crate::common::reseal_superblock(&image);
     let img = temp_image(image);
 
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };

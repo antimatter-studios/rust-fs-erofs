@@ -13,9 +13,7 @@
 //! - with a directory block destroyed, the volume opened for salvage
 //!   passes `check_damaged`, and the damage report names that block.
 
-mod common;
-
-use common::{
+use crate::common::{
     build_with_mkfs_erofs, damaged_copy, dir, file, image_device, mixed_run_files, open_image_path,
 };
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};

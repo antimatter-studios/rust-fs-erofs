@@ -10,9 +10,7 @@
 //! the unreadable shared one out of the second's without a word), and
 //! every attribute it keeps must be the file's own.
 
-mod common;
-
-use common::{reseal_superblock, DiskImage};
+use crate::common::{reseal_superblock, DiskImage};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, inspect_xattrs, Geometry, XattrEvidence,
 };

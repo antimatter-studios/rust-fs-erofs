@@ -6,9 +6,7 @@
 //! file by what it calls: one kernel call in `oracle_writer.rs` would take
 //! all of it out of the oracle tier.
 
-mod common;
-
-use common::{dir, file, open_image_path, DiskImage};
+use crate::common::{dir, file, open_image_path, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::oracle;
 

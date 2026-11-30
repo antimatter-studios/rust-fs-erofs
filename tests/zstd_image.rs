@@ -22,8 +22,7 @@
 //! The fixture was verified before being committed: `fsck.erofs
 //! --extract` reproduced the source tree from it byte for byte.
 
-mod common;
-use common::open_image_path;
+use crate::common::open_image_path;
 use fs_erofs_test_support::{oracle, ScratchDir};
 
 use fs_erofs::Filesystem;

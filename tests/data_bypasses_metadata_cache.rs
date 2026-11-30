@@ -9,8 +9,7 @@
 //!
 //! The counter sits below the cache, so it reports what reached the device.
 
-mod common;
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_erofs::fs::DEFAULT_METADATA_CACHE_BLOCKS;

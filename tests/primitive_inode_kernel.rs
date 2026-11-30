@@ -8,11 +8,9 @@
 //! have a finding for that inode, and none for the inodes the kernel
 //! still loads.
 
-mod common;
-
 use fs_erofs_test_support::{read_image_region, write_image_region};
 
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{inspect_inode, inspect_superblock, Geometry, InodeEvidence};
 use fs_erofs_test_support::guest_kernel_read;
 use std::collections::BTreeMap;

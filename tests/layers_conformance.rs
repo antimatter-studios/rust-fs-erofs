@@ -8,9 +8,7 @@
 //! contract; whether the layers read EROFS correctly is the kernel's call,
 //! in tests/layers_kernel.rs.
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_core::layers::conformance::salvage::{self, Damaged, Driver, Evidence};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
 use fs_core::layers::{DamageKind, Extent, OpenVolume};

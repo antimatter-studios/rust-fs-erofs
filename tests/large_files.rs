@@ -6,9 +6,7 @@
 //! holds the file's contents once at a time -- in the tree while it is
 //! built, then in the read-back buffer -- and never the image.
 
-mod common;
-
-use common::{dir, DiskImage};
+use crate::common::{dir, DiskImage};
 use fs_erofs::mkfs;
 
 /// xorshift64 PRNG -- deterministic, keeps the test cheap. Filling one
@@ -115,7 +113,7 @@ fn partial_reads_at_offsets() {
     let n_bytes = 1 * 1024 * 1024;
     let mut payload = vec![0u8; n_bytes];
     fill_pseudo_random(&mut payload, 0xfeed_face_cafe_babe);
-    let img = DiskImage::build(dir(vec![("big.bin", common::file(&payload))]), 12);
+    let img = DiskImage::build(dir(vec![("big.bin", crate::common::file(&payload))]), 12);
     let fs = img.open();
     let inode = fs.lookup_path("/big.bin").unwrap();
 

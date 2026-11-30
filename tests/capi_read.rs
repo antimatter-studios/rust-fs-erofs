@@ -12,10 +12,8 @@
 //! partition uses one of them for every mount it ever performs, so a
 //! defect there is not an edge case.
 
-mod common;
-
-use common::errno::*;
-use common::{
+use crate::common::errno::*;
+use crate::common::{
     big_body, capi_fixture_image, capi_last_error, long_link_target, temp_image, BIG_LEN, HELLO,
     LINK_TARGET, LONG_LINK_TARGET_LEN,
 };
@@ -25,7 +23,7 @@ use fs_erofs::capi::*;
 use std::ffi::{c_char, c_void, CString};
 
 /// Mount the shared fixture, keeping the image alive for the caller.
-fn mounted() -> (common::TempImage, *mut fs_erofs_fs_t) {
+fn mounted() -> (crate::common::TempImage, *mut fs_erofs_fs_t) {
     let img = temp_image(capi_fixture_image());
     let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
     assert!(!fs.is_null(), "mount failed: {}", capi_last_error());
@@ -243,7 +241,7 @@ fn reads_a_short_symlink_target() {
         capi_last_error()
     );
     assert_eq!(buf[n as usize], 0, "the target is NUL-terminated");
-    let got = common::cchar_field_to_bytes(&buf);
+    let got = crate::common::cchar_field_to_bytes(&buf);
     assert_eq!(String::from_utf8(got).unwrap(), LINK_TARGET);
     unsafe { fs_erofs_umount(fs) };
 }
@@ -263,7 +261,7 @@ fn reads_a_long_symlink_target() {
         capi_last_error()
     );
     assert_eq!(buf[n as usize], 0, "the target is NUL-terminated");
-    let got = common::cchar_field_to_bytes(&buf);
+    let got = crate::common::cchar_field_to_bytes(&buf);
     assert_eq!(got.len(), LONG_LINK_TARGET_LEN);
     assert_eq!(String::from_utf8(got).unwrap(), long_link_target());
     unsafe { fs_erofs_umount(fs) };
@@ -283,7 +281,7 @@ fn readlink_fits_a_buffer_of_exactly_target_plus_nul() {
         capi_last_error()
     );
     assert_eq!(buf[LINK_TARGET.len()], 0, "the last byte is the NUL");
-    let got = common::cchar_field_to_bytes(&buf);
+    let got = crate::common::cchar_field_to_bytes(&buf);
     assert_eq!(String::from_utf8(got).unwrap(), LINK_TARGET);
     unsafe { fs_erofs_umount(fs) };
 }
@@ -396,14 +394,14 @@ fn readlink_rejects_null_arguments_with_einval() {
 
 struct ImageContext {
     /// The image, read from its file as the callback is asked.
-    image: common::DiskImage,
+    image: crate::common::DiskImage,
     len: u64,
     /// Set to make every read fail, so a failure is proven to surface.
     fail: bool,
 }
 
 impl ImageContext {
-    fn new(image: common::DiskImage, fail: bool) -> Self {
+    fn new(image: crate::common::DiskImage, fail: bool) -> Self {
         let len = image.len();
         ImageContext { image, len, fail }
     }

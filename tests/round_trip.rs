@@ -2,9 +2,7 @@
 //! reader. Exercises every supported tree shape end-to-end on images
 //! we control byte-for-byte.
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs;
 
 // ---- shape variants ----------------------------------------------------

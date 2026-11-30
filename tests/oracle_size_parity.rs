@@ -10,9 +10,7 @@
 //! Before inodes filled the room earlier metadata blocks were left with,
 //! this tree built 6% larger.
 
-mod common;
-
-use common::{build_with_mkfs_erofs, dir, file, DiskImage};
+use crate::common::{build_with_mkfs_erofs, dir, file, DiskImage};
 use fs_erofs::mkfs::{BuildOptions, Compression, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
 
 fn xorshift(state: &mut u64) -> u64 {

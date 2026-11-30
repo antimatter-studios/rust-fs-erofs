@@ -21,8 +21,6 @@
 //! partition, compared as sets of paths rather than by number, because
 //! what a stable identity means is that two names are one file.
 
-mod common;
-
 use fs_erofs::{Filesystem, Inode};
 use fs_erofs_test_support::{guest_kernel_link_report, mkfs_from_guest_tree, ScratchDir};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,7 +105,7 @@ fn links_agree_with_the_kernel(label: &str, layout: &str, inode_size: u8) {
     }
     assert_eq!(kernel_field("ino", "a"), kernel_field("ino", "d/c"));
 
-    let fs = common::open_image_path(&image_path);
+    let fs = crate::common::open_image_path(&image_path);
     let root = fs.root_inode().expect("root inode");
     let mut paths = Vec::new();
     walk(&fs, &root, "", &mut paths);
@@ -187,11 +185,11 @@ fn links_this_crate_writes_are_the_links_the_kernel_reads() {
         target: target.to_string(),
     };
     let many: Vec<String> = (1..=300).map(|i| i.to_string()).collect();
-    let tree = common::dir(vec![
-        ("a", common::file(b"one\n")),
+    let tree = crate::common::dir(vec![
+        ("a", crate::common::file(b"one\n")),
         ("b", link("a")),
-        ("d", common::dir(vec![("c", link("/a"))])),
-        ("solo", common::file(b"solo\n")),
+        ("d", crate::common::dir(vec![("c", link("/a"))])),
+        ("solo", crate::common::file(b"solo\n")),
         (
             "sym",
             Node::Symlink {
@@ -202,15 +200,15 @@ fn links_this_crate_writes_are_the_links_the_kernel_reads() {
             },
         ),
         ("sym-link", link("sym")),
-        ("many", common::file(b"many\n")),
+        ("many", crate::common::file(b"many\n")),
         (
             "many.d",
-            common::dir(many.iter().map(|n| (n.as_str(), link("many"))).collect()),
+            crate::common::dir(many.iter().map(|n| (n.as_str(), link("many"))).collect()),
         ),
     ]);
     let dir = ScratchDir::new("writer-links");
     let image_path = dir.join("links.img");
-    common::build_image_file(&image_path, tree, 12);
+    crate::common::build_image_file(&image_path, tree, 12);
 
     let fsck = fs_erofs_test_support::oracle("fsck.erofs")
         .arg(&image_path)
@@ -247,7 +245,7 @@ fn links_this_crate_writes_are_the_links_the_kernel_reads() {
     assert_eq!(field("ino", "sym"), field("ino", "sym-link"));
     assert_ne!(field("ino", "a"), field("ino", "solo"));
 
-    let fs = common::open_image_path(&image_path);
+    let fs = crate::common::open_image_path(&image_path);
     for (path, inode) in {
         let root = fs.root_inode().expect("root");
         let mut paths = Vec::new();
