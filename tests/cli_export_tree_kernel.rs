@@ -5,7 +5,7 @@ use fs_erofs::{DataLayout, Filesystem, Inode};
 use fs_erofs_test_support::{
     assert_file_bytes, assert_fsck_clean, assert_image_unchanged, assert_images_equal,
     copy_sparse_at, guest_kernel_read, guest_kernel_report, mkfs_from_guest_tree, oracle,
-    read_image_region, sha256_file, sha256_hex, snapshot_image, write_image_region, ScratchDir,
+    read_image_region, sha256_file, snapshot_image, write_image_region, ScratchDir,
 };
 use std::sync::Arc;
 
@@ -497,16 +497,24 @@ fn recursive_export_policies_and_single_file_commands_match_the_kernel() {
             for name in POLICY_FILES {
                 let path = format!("/tree/{name}");
                 let want = kernel_value("sha256", name);
-                let read = ok(tool("fs.erofs")
-                    .arg(target)
-                    .args(global)
-                    .args(["read", &path]));
-                assert_eq!(sha256_hex(&read.stdout), want, "read {path}");
-                let raw = ok(tool("fs.erofs")
-                    .arg(target)
-                    .args(global)
-                    .args(["export", &path, "-"]));
-                assert_eq!(raw.stdout, read.stdout, "export {path} -");
+                let read = dir.join("read-stream");
+                ok_into(
+                    tool("fs.erofs")
+                        .arg(target)
+                        .args(global)
+                        .args(["read", &path]),
+                    &read,
+                );
+                assert_eq!(sha256_file(&read), want, "read {path}");
+                let exported = dir.join("export-stream");
+                let raw = ok_into(
+                    tool("fs.erofs")
+                        .arg(target)
+                        .args(global)
+                        .args(["export", &path, "-"]),
+                    &exported,
+                );
+                assert_images_equal(&read, &exported, &format!("export {path} -"));
                 assert!(raw.stderr.is_empty());
                 let dest = dir.join(&format!("single-{}", global.len()));
                 let report = stdout(&ok(tool("fs.erofs")
