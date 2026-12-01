@@ -522,6 +522,7 @@ mod tests {
     }
 
     use super::*;
+    // Every image here is a hand-made toy of a few KiB or less: it stays in memory.
     use crate::test_device::MemDev;
 
     /// Append a single entry (header + name + value) to `buf`, padding

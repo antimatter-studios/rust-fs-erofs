@@ -1332,7 +1332,7 @@ mod tests {
     use crate::layout::DataLayout;
     use crate::superblock::tests::synth_sb;
     use crate::superblock::EROFS_SUPER_OFFSET;
-    use crate::test_device::MemDev;
+    use crate::test_device::{MemDev, TestImage};
     use fs_core::BlockRead;
 
     /// Build a tiny image with:
@@ -1340,10 +1340,11 @@ mod tests {
     /// - meta area at block 1
     /// - root dir inode at NID 0 with a single child file "hello.txt"
     /// - file at NID 1, FLAT_PLAIN, payload at block 2 = "hi\n" + zeros
-    fn build_image() -> Vec<u8> {
+    fn toy_image() -> Vec<u8> {
         const BS: usize = 4096;
         // 4 blocks: 0 = SB area, 1 = meta (inodes + dir block), 2 = file data.
         // Put dir block in block 3 to keep things separated.
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
 
         // Superblock at byte 1024.
@@ -1379,7 +1380,7 @@ mod tests {
     /// aborting, which `ffi_guard`'s `catch_unwind` cannot intercept.
     #[test]
     fn a_symlink_longer_than_any_path_is_refused_before_the_buffer_exists() {
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
 
@@ -1413,7 +1414,7 @@ mod tests {
 
     #[test]
     fn open_and_read_root() {
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
         let root = fs.root_inode().unwrap();
@@ -1422,7 +1423,7 @@ mod tests {
 
     #[test]
     fn lookup_and_read_file() {
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.lookup_path("/hello.txt").unwrap();
@@ -1435,7 +1436,7 @@ mod tests {
 
     #[test]
     fn out_of_range_read_rejected() {
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.lookup_path("/hello.txt").unwrap();
@@ -1458,6 +1459,7 @@ mod tests {
         const BS: usize = 4096;
         // 6 blocks: 0=SB area, 1=meta (inode + chunkmap), 2/3 unused,
         // 4=chunk0 data, 5=chunk2 data.
+        // A hand-made toy of 24 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 6];
 
         let sb = synth_sb(12, 0, 1, 6);
@@ -1538,9 +1540,9 @@ mod tests {
 
     /// Build a tiny image via [`crate::mkfs::build_image`] containing
     /// `/target.txt` with content "hello\n" and `/link` -> "target.txt".
-    fn build_symlink_image() -> Vec<u8> {
+    fn build_symlink_image() -> TestImage {
         use crate::mkfs::{
-            build_image, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, DEFAULT_SYMLINK_MODE,
+            Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, DEFAULT_SYMLINK_MODE,
         };
         use std::collections::BTreeMap;
         let mut entries: BTreeMap<String, Node> = BTreeMap::new();
@@ -1562,7 +1564,7 @@ mod tests {
                 xattrs: Vec::new(),
             },
         );
-        build_image(
+        TestImage::build(
             Node::Dir {
                 mode: DEFAULT_DIR_MODE,
                 entries,
@@ -1577,7 +1579,7 @@ mod tests {
     #[test]
     fn read_symlink_target_returns_target_string() {
         let img = build_symlink_image();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let link = fs.lookup_path("/link").unwrap();
         assert!(link.is_symlink());
@@ -1588,7 +1590,7 @@ mod tests {
     #[test]
     fn read_symlink_target_rejects_non_symlink() {
         let img = build_symlink_image();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let regular = fs.lookup_path("/target.txt").unwrap();
         assert!(matches!(
@@ -1600,7 +1602,7 @@ mod tests {
     #[test]
     fn resolve_path_no_follow_returns_symlink_inode() {
         let img = build_symlink_image();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.resolve_path("/link", false).unwrap();
         assert!(inode.is_symlink());
@@ -1609,7 +1611,7 @@ mod tests {
     #[test]
     fn resolve_path_follow_resolves_to_target() {
         let img = build_symlink_image();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.resolve_path("/link", true).unwrap();
         assert!(inode.is_regular_file());
@@ -1620,8 +1622,8 @@ mod tests {
     }
 
     /// Build an image with `/a` -> "/a" -- an absolute self-loop.
-    fn build_loop_image() -> Vec<u8> {
-        use crate::mkfs::{build_image, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_SYMLINK_MODE};
+    fn build_loop_image() -> TestImage {
+        use crate::mkfs::{Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_SYMLINK_MODE};
         use std::collections::BTreeMap;
         let mut entries: BTreeMap<String, Node> = BTreeMap::new();
         entries.insert(
@@ -1633,7 +1635,7 @@ mod tests {
                 xattrs: Vec::new(),
             },
         );
-        build_image(
+        TestImage::build(
             Node::Dir {
                 mode: DEFAULT_DIR_MODE,
                 entries,
@@ -1739,6 +1741,7 @@ mod tests {
         const FILE_SIZE: u32 = 4 * BS as u32;
         // 8 blocks: 0 = SB, 1 = meta (inodes + zmap), 2..6 = data,
         // 7 = dir block.
+        // A hand-made toy of 32 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 8];
         let sb = synth_sb(12, 0, 1, 8);
         img[EROFS_SUPER_OFFSET as usize..EROFS_SUPER_OFFSET as usize + sb.len()]
@@ -1935,7 +1938,7 @@ mod tests {
     #[test]
     fn resolve_path_symlink_loop_caps_at_40() {
         let img = build_loop_image();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let err = fs.resolve_path("/a", true).unwrap_err();
         match err {
@@ -1957,10 +1960,9 @@ mod tests {
     /// reads against ground truth. The payload is highly compressible
     /// so each lcluster's frame is well below an on-disk block,
     /// triggering the multi-lcluster pcluster path the cache benefits.
-    fn build_compressed_image_for_cache(name: &str, payload: &[u8]) -> Vec<u8> {
+    fn build_compressed_image_for_cache(name: &str, payload: &[u8]) -> TestImage {
         use crate::mkfs::{
-            build_image, CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE,
-            DEFAULT_FILE_MODE,
+            CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE,
         };
         use std::collections::BTreeMap;
         let mut entries: BTreeMap<String, Node> = BTreeMap::new();
@@ -1978,7 +1980,7 @@ mod tests {
                 target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
             }),
         );
-        build_image(
+        TestImage::build(
             Node::Dir {
                 mode: DEFAULT_DIR_MODE,
                 entries,
@@ -2001,7 +2003,7 @@ mod tests {
         let bs = 4096usize;
         let payload = vec![b'X'; 5 * bs];
         let img = build_compressed_image_for_cache("c.bin", &payload);
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.lookup_path("/c.bin").unwrap();
 
@@ -2052,7 +2054,7 @@ mod tests {
         const MIB: usize = 1024 * 1024;
         let bs = 4096usize;
         let img = build_compressed_image_for_cache("a.bin", &vec![b'A'; 2 * bs]);
-        let fs = Filesystem::open(Arc::new(MemDev::new(img)) as Arc<dyn BlockRead>).unwrap();
+        let fs = Filesystem::open(img.device()).unwrap();
 
         // 40 pclusters of 4 MiB each: 160 MiB offered, well within the
         // default entry count of 256. Zeroed allocations are not touched,
@@ -2106,7 +2108,7 @@ mod tests {
 
         // File A: read once with cap=1 to populate, then verify hit.
         let img_a = build_compressed_image_for_cache("a.bin", &payload_a);
-        let dev_a: Arc<dyn BlockRead> = Arc::new(MemDev::new(img_a));
+        let dev_a: Arc<dyn BlockRead> = img_a.device();
         let fs_a = Filesystem::open(dev_a).unwrap();
         fs_a.set_pcluster_cache_capacity(1);
         let inode_a = fs_a.lookup_path("/a.bin").unwrap();
@@ -2137,8 +2139,7 @@ mod tests {
         let payload_b2 = vec![b'B'; 5 * bs];
         // Build combined image with two compressed files.
         use crate::mkfs::{
-            build_image, CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE,
-            DEFAULT_FILE_MODE,
+            CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE,
         };
         use std::collections::BTreeMap;
         let mk_node = |data: Vec<u8>| -> Node {
@@ -2157,7 +2158,7 @@ mod tests {
         let mut entries: BTreeMap<String, Node> = BTreeMap::new();
         entries.insert("a.bin".into(), mk_node(payload_a2.clone()));
         entries.insert("b.bin".into(), mk_node(payload_b2.clone()));
-        let img_combined = build_image(
+        let img_combined = TestImage::build(
             Node::Dir {
                 mode: DEFAULT_DIR_MODE,
                 entries,
@@ -2167,7 +2168,7 @@ mod tests {
             12,
         )
         .unwrap();
-        let dev_c: Arc<dyn BlockRead> = Arc::new(MemDev::new(img_combined));
+        let dev_c: Arc<dyn BlockRead> = img_combined.device();
         let fs = Filesystem::open(dev_c).unwrap();
         fs.set_pcluster_cache_capacity(1);
         let i_a = fs.lookup_path("/a.bin").unwrap();
@@ -2202,7 +2203,7 @@ mod tests {
         let bs = 4096usize;
         let payload = vec![b'D'; 3 * bs];
         let img = build_compressed_image_for_cache("d.bin", &payload);
-        let counting = Arc::new(fs_core::CountingDevice::new(Arc::new(MemDev::new(img))));
+        let counting = Arc::new(fs_core::CountingDevice::new(img.device()));
         let fs =
             Filesystem::open_with_cache(counting.clone(), DEFAULT_METADATA_CACHE_BLOCKS).unwrap();
         fs.set_pcluster_cache_capacity(0);
@@ -2237,7 +2238,7 @@ mod tests {
         let bs = 4096usize;
         let payload = vec![b'Z'; 5 * bs];
         let img = build_compressed_image_for_cache("c.bin", &payload);
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         fs.set_pcluster_cache_capacity(0);
         let inode = fs.lookup_path("/c.bin").unwrap();
@@ -2276,8 +2277,7 @@ mod tests {
         let payload_b = vec![b'B'; 3 * bs];
 
         use crate::mkfs::{
-            build_image, CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE,
-            DEFAULT_FILE_MODE,
+            CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE,
         };
         use std::collections::BTreeMap;
         let mk_node = |data: Vec<u8>| -> Node {
@@ -2296,7 +2296,7 @@ mod tests {
         let mut entries: BTreeMap<String, Node> = BTreeMap::new();
         entries.insert("a.bin".into(), mk_node(payload_a.clone()));
         entries.insert("b.bin".into(), mk_node(payload_b.clone()));
-        let img = build_image(
+        let img = TestImage::build(
             Node::Dir {
                 mode: DEFAULT_DIR_MODE,
                 entries,
@@ -2306,7 +2306,7 @@ mod tests {
             12,
         )
         .unwrap();
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn BlockRead> = img.device();
         let fs = Filesystem::open(dev).unwrap();
         let i_a = fs.lookup_path("/a.bin").unwrap();
         let i_b = fs.lookup_path("/b.bin").unwrap();
@@ -2336,7 +2336,7 @@ mod tests {
     fn pcluster_cache_with_capacity_builder() {
         // Builder-style override at open time is honoured, and stats
         // reflect the chosen capacity.
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev)
             .unwrap()
@@ -2350,7 +2350,7 @@ mod tests {
         // PLAIN (uncompressed) reads bypass the cache by design. Read
         // a FLAT_PLAIN file end-to-end and confirm the cache is still
         // empty afterwards (no hits, no misses, no entries).
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
         let inode = fs.lookup_path("/hello.txt").unwrap();
@@ -2386,6 +2386,7 @@ mod tests {
     fn build_two_device_image() -> (Vec<u8>, Vec<u8>) {
         const BS: usize = 4096;
         // Primary: 6 blocks (24 KiB).
+        // A hand-made toy of 24 KiB modelling one structure: it stays in memory.
         let mut primary = vec![0u8; BS * 6];
 
         // SB with extra_devices = 1 and devt_slotoff = 16 (byte 2048).
@@ -2453,7 +2454,7 @@ mod tests {
     #[test]
     fn open_with_devices_rejects_too_many_extras() {
         // Single-device image opened with a stray extra -> mismatch.
-        let img = build_image();
+        let img = toy_image();
         let primary: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let extra: Arc<dyn BlockRead> = Arc::new(MemDev::new(vec![0u8; 4096]));
         match Filesystem::open_with_devices(primary, vec![extra]) {
@@ -2467,7 +2468,7 @@ mod tests {
     fn open_keeps_single_device_compat() {
         // The legacy single-device `open` continues to work after the
         // multi-device refactor (extras stays empty internally).
-        let img = build_image();
+        let img = toy_image();
         let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
         let fs = Filesystem::open(dev).unwrap();
         assert!(fs.read_device_table().unwrap().is_empty());

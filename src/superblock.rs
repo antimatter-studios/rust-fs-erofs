@@ -886,6 +886,7 @@ pub(crate) mod tests {
     }
 
     use super::*;
+    // Every image here is a hand-made toy of a few KiB or less: it stays in memory.
     use crate::test_device::MemDev;
 
     /// Build a minimal valid superblock buffer for tests.
