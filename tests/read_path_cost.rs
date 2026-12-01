@@ -36,7 +36,7 @@
 //! keeps the test from skipping on a fresh clone.
 
 mod common;
-use common::{dir, file};
+use common::{dir, file, DiskImage};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_erofs::{mkfs, Filesystem};
@@ -85,7 +85,7 @@ fn expected_body(path: &str) -> Vec<u8> {
 /// A tree wide and deep enough that resolving a path costs several
 /// directory reads, which is the shape a cache is for. Contents are
 /// derived from the name so nothing has to be remembered to check them.
-fn fixture_bytes() -> Vec<u8> {
+fn fixture_image() -> DiskImage {
     // NAMES ARE HELD IN A VEC THAT OUTLIVES EACH `dir` CALL, because
     // `dir` takes `&str` and a `String` built in the loop would be gone
     // before the borrow was used.
@@ -109,7 +109,7 @@ fn fixture_bytes() -> Vec<u8> {
         }
         top.push((top_name.as_str(), dir(mid)));
     }
-    mkfs::build_image(dir(top), 12).expect("build the fixture image")
+    DiskImage::build(dir(top), 12)
 }
 
 /// The counter sits BELOW the cache, so what it reports is what
@@ -194,20 +194,14 @@ fn report(what: &str, c: &Cost) {
 /// a fixture rebuild.
 #[test]
 fn what_a_read_costs_in_calls_to_the_device() {
-    let bytes = fixture_bytes();
-    let tmp = std::env::temp_dir().join(format!(
-        "erofs_read_path_cost_{}_{}.img",
-        std::process::id(),
-        bytes.len()
-    ));
-    std::fs::write(&tmp, &bytes).expect("write the fixture");
-    eprintln!("measuring {} ({} bytes)", tmp.display(), bytes.len());
+    let image = fixture_image();
+    let tmp = image.path();
+    eprintln!("measuring {} ({} bytes)", tmp.display(), image.len());
 
     eprintln!("--- uncached ---");
-    let uncached = measure_one(&tmp, 0);
+    let uncached = measure_one(tmp, 0);
     eprintln!("--- cached ---");
-    let cached = measure_one(&tmp, 512);
-    let _ = std::fs::remove_file(&tmp);
+    let cached = measure_one(tmp, 512);
 
     // THE ASSERTIONS ARE ON THE UNCACHED PASS, because it is the one
     // that must reach the device: if the counter reports nothing there,

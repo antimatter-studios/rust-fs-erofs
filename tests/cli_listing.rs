@@ -3,7 +3,6 @@ mod common;
 
 use cli_support::*;
 use common::{dir, file, symlink};
-use fs_erofs::mkfs;
 use fs_erofs_test_support::{assert_image_unchanged, snapshot_image};
 use std::process::Output;
 
@@ -21,7 +20,7 @@ fn image() -> String {
         ),
     ]);
     let image = image_path("listing");
-    std::fs::write(&image, mkfs::build_image(tree, 12).unwrap()).unwrap();
+    common::build_image_file(std::path::Path::new(&image), tree, 12);
     image
 }
 

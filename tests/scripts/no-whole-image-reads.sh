@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-# A test that reads a whole disk image holds it in memory, once for every test
-# running, and a comparison holds two copies (#302). tests/support/src/images.rs
-# compares, snapshots and hashes in bounded memory, and `read_small_file`
-# refuses anything over 1 MiB.
+# A DISK IMAGE LIVES ON DISK. A test that holds a whole image in memory holds
+# it once for every test running, and a comparison holds two copies (#302).
+# tests/common/mod.rs builds every image straight into a file (`DiskImage`)
+# and reads it through a `FileDevice`; tests/support/src/images.rs compares,
+# snapshots and hashes in bounded memory, and `read_small_file` refuses
+# anything over 1 MiB.
 #
-# This fails on any `fs::read` of a whole file in the tests beyond the ones
-# listed below, each with its reason.
+# This fails, in the tests, on each shape that puts an image back in memory,
+# beyond the files listed below with their reasons:
+#
+#   read      `fs::read` of a whole file
+#   device    a type implementing a block-device trait: the shape of an
+#             in-memory device over a `Vec` or a map
+#   vec       `mkfs::build_image` / `build_image_with`, which return the
+#             whole image as a `Vec`
+#   sink      `build_image_to` into a `Cursor` over a `Vec`
+#   memdev    the name `MemDev`, the in-memory device this suite used to share
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -13,20 +23,57 @@ fails=0
 fail() { echo "FAIL  $*" >&2; fails=$((fails + 1)); }
 
 # `fs::read(`, not `fs::read_dir`, `read_link` or `read_to_string`.
-pattern='(^|[^[:alnum:]_])fs::read[[:space:]]*\('
+read_pattern='(^|[^[:alnum:]_])fs::read[[:space:]]*\('
+device_pattern='impl[^{;]*[^[:alnum:]_]Block(Read|Device|Write)[[:space:]]+for[[:space:]]'
+# `build_image(` and `build_image_with(`, not `build_image_to(` or
+# `build_image_file(`.
+vec_pattern='(^|[^[:alnum:]_])build_image(_with)?[[:space:]]*\('
+sink_pattern='Cursor::new\((Vec::new\(\)|Vec::with_capacity)'
+memdev_pattern='(^|[^[:alnum:]_])MemDev([^[:alnum:]_]|$)'
 
 # THE SCAN SEES WHAT IT IS FOR, so a pattern that matches nothing cannot pass.
-printf '%s\n' 'let bytes = std::fs::read(&image);' | grep -qE "$pattern" ||
+sees() { printf '%s\n' "$2" | grep -qE "$1"; }
+sees "$read_pattern" 'let bytes = std::fs::read(&image);' ||
     fail "the scan does not recognise a whole-file read"
-if printf '%s\n' 'for e in std::fs::read_dir(&dir) {' | grep -qE "$pattern"; then
+sees "$read_pattern" 'for e in std::fs::read_dir(&dir) {' &&
     fail "the scan takes a directory listing for a whole-file read"
-fi
+sees "$device_pattern" 'impl BlockRead for MemDev {' ||
+    fail "the scan does not recognise an in-memory device"
+sees "$device_pattern" 'impl fs_core::BlockDevice for Map {' ||
+    fail "the scan does not recognise a device named by its path"
+sees "$device_pattern" 'impl<T: AsRef<[u8]>> BlockRead for Bytes<T> {' ||
+    fail "the scan does not recognise a generic device"
+sees "$vec_pattern" 'let img = mkfs::build_image(tree, 12).unwrap();' ||
+    fail "the scan does not recognise an image built into a Vec"
+sees "$vec_pattern" 'mkfs::build_image_with(tree, 12, options)' ||
+    fail "the scan does not recognise an image built with options into a Vec"
+sees "$vec_pattern" 'mkfs::build_image_to(tree, 12, options, &mut file)' &&
+    fail "the scan takes a build into a file for a build into a Vec"
+sees "$vec_pattern" 'common::build_image_file(&path, tree, 12);' &&
+    fail "the scan takes the file-building helper for a build into a Vec"
+sees "$sink_pattern" 'let mut sink = std::io::Cursor::new(Vec::new());' ||
+    fail "the scan does not recognise an in-memory sink"
+sees "$sink_pattern" 'Ok(Cursor::new(bytes))' &&
+    fail "the scan takes a file's content reader for an image sink"
+sees "$sink_pattern" 'Ok(Cursor::new(vec![1u8; actual]))' &&
+    fail "the scan takes a file's content for an image sink"
+sees "$memdev_pattern" 'use common::{dir, MemDev};' ||
+    fail "the scan does not recognise MemDev"
 
-# path, reads allowed there, and why.
+# path, shape: how many are allowed there, and why.
 allowed() {
-    case "$1" in
+    case "$1 $2" in
         # The guest's captured stdout and stderr: command output, not an image.
-        tests/support/src/oracle.rs) echo 1 ;;
+        "tests/support/src/oracle.rs read") echo 1 ;;
+        # A device over the image's FILE that alters its first answer, to
+        # show the superblock returned is the one verified. It holds no image.
+        "tests/superblock_checksum.rs device") echo 1 ;;
+        # The test that `build_image_with`, the public API returning an image
+        # as a Vec, is `build_image_to`'s image: a 20 KiB tree, on purpose.
+        "tests/streaming_writer.rs vec") echo 1 ;;
+        # rust-fs-core 0.5.1's salvage kit takes the healthy image as a Vec;
+        # its `SourceDriver`, which reads files, ships in 0.5.2.
+        "tests/layers_conformance.rs vec") echo 1 ;;
         *) echo 0 ;;
     esac
 }
@@ -35,14 +82,18 @@ scanned=0
 while IFS= read -r source; do
     scanned=$((scanned + 1))
     rel="${source#"$REPO/"}"
-    count="$(grep -cE "$pattern" "$source" || true)"
-    want="$(allowed "$rel")"
-    [ "$count" -eq "$want" ] || {
-        fail "$rel has $count whole-file read(s), $want allowed: use tests/support/src/images.rs"
-        grep -nE "$pattern" "$source" >&2 || true
-    }
+    for shape in read device vec sink memdev; do
+        pattern_name="${shape}_pattern"
+        pattern="${!pattern_name}"
+        count="$(grep -cE "$pattern" "$source" || true)"
+        want="$(allowed "$rel" "$shape")"
+        [ "$count" -eq "$want" ] || {
+            fail "$rel has $count of shape '$shape', $want allowed: keep the image on disk (tests/common/mod.rs DiskImage)"
+            grep -nE "$pattern" "$source" >&2 || true
+        }
+    done
 done < <(find "$REPO/tests" -name '*.rs' -type f | sort)
 [ "$scanned" -gt 20 ] || fail "only $scanned test sources scanned"
 
 [ "$fails" -eq 0 ] || exit 1
-echo "PASS  no test reads a disk image whole ($scanned sources)"
+echo "PASS  no test holds a disk image in memory ($scanned sources)"

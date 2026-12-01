@@ -10,15 +10,14 @@
 
 mod common;
 
-use common::{dir, file, MemDev};
+use common::{dir, file, DiskImage};
 use fs_core::layers::conformance::salvage::{self, Damaged, Driver, Evidence};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
 use fs_core::layers::{DamageKind, Extent, OpenVolume};
 use fs_core::BlockRead;
 use fs_erofs::layers::{ErofsSalvage, ErofsVolume};
 use fs_erofs::primitives::inspect_superblock;
-use fs_erofs::{mkfs, Filesystem, Inode};
-use std::sync::Arc;
+use fs_erofs::{mkfs, Inode};
 
 const BLOCK: usize = 4096;
 
@@ -49,16 +48,21 @@ fn tree() -> mkfs::Node<'static> {
     ])
 }
 
+/// The healthy image as the salvage kit's `Driver` takes it: a `Vec`.
+/// rust-fs-core 0.5.1's kit has no other form; its `SourceDriver`, which
+/// reads images from files, ships in 0.5.2, and this suite moves to it then.
 fn healthy() -> Vec<u8> {
     mkfs::build_image(tree(), 12).expect("build_image")
 }
 
-fn source(bytes: &[u8]) -> Arc<dyn BlockRead> {
-    MemDev::arc(bytes.to_vec())
+/// `bytes` written to a file, read as any image is.
+fn on_disk(bytes: &[u8]) -> DiskImage {
+    DiskImage::from_bytes(bytes)
 }
 
 fn inode_of(bytes: &[u8], path: &str) -> Inode {
-    let fs = Filesystem::open(source(bytes)).expect("open");
+    let image = on_disk(bytes);
+    let fs = image.open();
     fs.lookup_path(path).expect("lookup")
 }
 
@@ -66,7 +70,7 @@ fn inode_of(bytes: &[u8], path: &str) -> Inode {
 /// evidence on the salvage path while the strict reader refuses it.
 fn damaged() -> Vec<Damaged> {
     let healthy = healthy();
-    let geometry = inspect_superblock(&MemDev::new(healthy.clone()))
+    let geometry = inspect_superblock(&*on_disk(&healthy).device())
         .geometry()
         .expect("geometry");
     let mut out = Vec::new();
@@ -145,9 +149,20 @@ impl Driver for Erofs {
     }
 
     fn strict(&self, source: &dyn BlockRead) -> Result<(), String> {
-        let mut bytes = vec![0u8; source.size_bytes() as usize];
-        source.read_at(0, &mut bytes).map_err(|e| e.to_string())?;
-        let fs = Filesystem::open(MemDev::arc(bytes)).map_err(|e| e.to_string())?;
+        // `Filesystem::open` takes an owned device and `source` is
+        // borrowed, so it is copied to a file a mebibyte at a time.
+        let copy = DiskImage::zeros(0);
+        let mut chunk = vec![0u8; 1 << 20];
+        let mut at = 0;
+        while at < source.size_bytes() {
+            let n = chunk.len().min((source.size_bytes() - at) as usize);
+            source
+                .read_at(at, &mut chunk[..n])
+                .map_err(|e| e.to_string())?;
+            copy.write(at, &chunk[..n]);
+            at += n as u64;
+        }
+        let fs = copy.try_open().map_err(|e| e.to_string())?;
         let mut queue = vec![fs.root_inode().map_err(|e| e.to_string())?];
         while let Some(dir) = queue.pop() {
             for entry in fs.read_dir(&dir).map_err(|e| e.to_string())? {
@@ -183,7 +198,8 @@ fn the_salvage_adapter_conforms() {
 
 #[test]
 fn a_healthy_volume_passes_every_layer_check() {
-    let volume = ErofsVolume::open(source(&healthy())).expect("open");
+    let image = DiskImage::build(tree(), 12);
+    let volume = ErofsVolume::open(image.device()).expect("open");
     let mut expected = vec![
         Expected::file("/hello.txt", b"hello\n"),
         Expected::file("/big.bin", &big()),
@@ -203,9 +219,10 @@ fn a_healthy_volume_passes_every_layer_check() {
 fn every_damaged_volume_opened_for_salvage_passes_the_volume_and_primitive_checks() {
     for case in damaged() {
         if !case.unreadable.is_empty() {
-            continue; // MemDev has no unreadable ranges; the salvage set covers them.
+            continue; // A file has no unreadable ranges; the salvage set covers them.
         }
-        let volume = ErofsVolume::open_for_salvage(source(&case.image)).expect("salvage open");
+        let image = on_disk(&case.image);
+        let volume = ErofsVolume::open_for_salvage(image.device()).expect("salvage open");
         let report = check_damaged(&volume, &Limits::default());
         assert!(report.passed(), "[{}] {report}", case.name);
     }

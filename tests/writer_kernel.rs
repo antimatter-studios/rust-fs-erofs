@@ -8,15 +8,9 @@
 
 mod common;
 
-use common::{dir, file, open_image_path};
+use common::{dir, file, open_image_path, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::oracle;
-
-/// Write `bytes` into the repository's scratch directory, the only tree
-/// the guest can see, and return the path plus the guard that deletes it.
-fn stage_image(bytes: &[u8]) -> (std::path::PathBuf, fs_erofs_test_support::ScratchDir) {
-    common::stage_image("writer", bytes)
-}
 
 fn run_fsck(path: &std::path::Path) -> (Option<i32>, String, String) {
     let out = oracle("fsck.erofs").arg(path).output();
@@ -66,9 +60,9 @@ fn shared_xattrs_are_accepted_by_fsck_and_read_by_the_kernel() {
         share_xattrs: true,
         ..mkfs::BuildOptions::default()
     };
-    let img = mkfs::build_image_with(dir(entries), 12, options).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build_with(dir(entries), 12, options);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -92,7 +86,7 @@ PY"#,
     );
     let kernel = String::from_utf8(report.stdout).expect("utf-8 report");
 
-    let fs = open_image_path(&path);
+    let fs = open_image_path(path);
     let root = fs.root_inode().unwrap();
     let mut ours = String::new();
     let mut listed: Vec<Vec<u8>> = fs
@@ -147,7 +141,7 @@ fn a_compression_map_after_xattrs_ending_off_8_bytes_is_where_fsck_and_the_kerne
             target_pcluster_blocks: 1,
         })
     };
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             ("legacy", node(mkfs::CompressedIndexFormat::Legacy, false)),
             (
@@ -164,10 +158,9 @@ fn a_compression_map_after_xattrs_ending_off_8_bytes_is_where_fsck_and_the_kerne
             ),
         ]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -218,9 +211,9 @@ fn inline_directory_symlink_and_file_tails_are_read_by_fsck_and_the_kernel() {
         ),
         ("tail", file(&tail)),
     ]);
-    let img = mkfs::build_image(tree, 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(tree, 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -252,13 +245,12 @@ fn inline_directory_symlink_and_file_tails_are_read_by_fsck_and_the_kernel() {
 fn names_sorting_before_dot_are_found_by_fsck_and_the_kernel() {
     use fs_erofs_test_support::guest_kernel_read;
     let names = ["+plus", "-minus", ",comma", "a", "zz"];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(names.iter().map(|n| (*n, file(n.as_bytes()))).collect()),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),

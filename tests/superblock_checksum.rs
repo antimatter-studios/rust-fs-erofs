@@ -15,43 +15,38 @@
 //! implementation, rather than with this crate's own writer.
 
 mod common;
-use common::{build_with_mkfs_erofs, dir, file, run_mkfs_erofs, MemDev};
-use fs_erofs_test_support::{read_small_file, ScratchDir};
+use common::{build_with_mkfs_erofs, dir, file, run_mkfs_erofs, DiskImage};
+use fs_erofs_test_support::ScratchDir;
 
 use fs_core::BlockRead;
-use fs_erofs::{mkfs, Error, Filesystem};
+use fs_erofs::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const SB: usize = 1024;
-const FEATURE_COMPAT_AT: usize = SB + 0x08;
+const SB: u64 = 1024;
+const FEATURE_COMPAT_AT: u64 = SB + 0x08;
 /// `uuid`, parsed and otherwise unused by the reader: damage here changes
 /// nothing but the checksum, so a refusal can only come from verifying it.
-const UUID_AT: usize = SB + 0x30;
+const UUID_AT: u64 = SB + 0x30;
 
-fn fixture() -> Vec<u8> {
+/// A copy, on disk, of the committed fixture, for a test to damage.
+fn fixture() -> DiskImage {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-disks/erofs-zstd-4k.img");
     // Committed, so a missing file is a failure rather than a skip.
-    // The committed 36 KiB fixture, small by construction; the tests damage
-    // copies of it in memory.
-    read_small_file(path)
+    DiskImage::copy_of(&path)
 }
 
-fn has_checksum(img: &[u8]) -> bool {
-    u32::from_le_bytes(
-        img[FEATURE_COMPAT_AT..FEATURE_COMPAT_AT + 4]
-            .try_into()
-            .unwrap(),
-    ) & 1
-        != 0
+fn has_checksum(img: &DiskImage) -> bool {
+    u32::from_le_bytes(img.read(FEATURE_COMPAT_AT, 4).try_into().unwrap()) & 1 != 0
 }
 
-fn open_bytes(img: Vec<u8>) -> Result<Filesystem, Error> {
-    Filesystem::open(Arc::new(MemDev::new(img)) as Arc<dyn BlockRead>)
+/// Flip `mask` in the byte at `at`.
+fn flip(img: &DiskImage, at: u64, mask: u8) {
+    img.write(at, &[img.read(at, 1)[0] ^ mask]);
 }
 
-fn assert_refused_for_checksum(img: Vec<u8>, what: &str) {
-    match open_bytes(img) {
+fn assert_refused_for_checksum(img: DiskImage, what: &str) {
+    match img.try_open() {
         Err(Error::BadSuperblock(why)) => assert!(
             why.contains("checksum"),
             "{what}: refused, but for {why:?} rather than the checksum"
@@ -68,14 +63,16 @@ fn a_real_mkfs_erofs_image_verifies_and_opens() {
         has_checksum(&img),
         "the fixture no longer carries a checksum, so this test verifies nothing"
     );
-    let fs = open_bytes(img).expect("the committed mkfs.erofs image must verify");
+    let fs = img
+        .try_open()
+        .expect("the committed mkfs.erofs image must verify");
     assert!(fs.lookup_path("/hello.txt").is_ok());
 }
 
 #[test]
 fn a_damaged_superblock_is_refused() {
-    let mut img = fixture();
-    img[UUID_AT] ^= 0x01;
+    let img = fixture();
+    flip(&img, UUID_AT, 0x01);
     assert_refused_for_checksum(img, "one uuid bit flipped");
 }
 
@@ -84,10 +81,10 @@ fn a_damaged_superblock_is_refused() {
 #[test]
 fn damage_past_the_parsed_128_bytes_is_refused() {
     let tree = dir(vec![("a.txt", file(b"alpha\n"))]);
-    let mut img = mkfs::build_image(tree, 12).expect("build");
+    let img = DiskImage::build(tree, 12);
     assert!(has_checksum(&img));
     // Last byte of the checksummed range for a 4 KiB block.
-    img[4095] ^= 0x80;
+    flip(&img, 4095, 0x80);
     assert_refused_for_checksum(img, "last byte of block 0 flipped");
 }
 
@@ -95,15 +92,12 @@ fn damage_past_the_parsed_128_bytes_is_refused() {
 /// that does not advertise one still opens.
 #[test]
 fn an_image_without_the_checksum_bit_is_not_verified() {
-    let mut img = fixture();
-    let compat = u32::from_le_bytes(
-        img[FEATURE_COMPAT_AT..FEATURE_COMPAT_AT + 4]
-            .try_into()
-            .unwrap(),
-    );
-    img[FEATURE_COMPAT_AT..FEATURE_COMPAT_AT + 4].copy_from_slice(&(compat & !1).to_le_bytes());
-    img[UUID_AT] ^= 0x01;
-    open_bytes(img).expect("no checksum advertised, nothing to verify");
+    let img = fixture();
+    let compat = u32::from_le_bytes(img.read(FEATURE_COMPAT_AT, 4).try_into().unwrap());
+    img.write(FEATURE_COMPAT_AT, &(compat & !1).to_le_bytes());
+    flip(&img, UUID_AT, 0x01);
+    img.try_open()
+        .expect("no checksum advertised, nothing to verify");
 }
 
 /// A block of 2 KiB or more holds the rest of the superblock's block, which
@@ -114,9 +108,10 @@ fn an_image_without_the_checksum_bit_is_not_verified() {
 fn every_block_size_this_writer_emits_verifies() {
     for blkszbits in [11u8, 12, 14] {
         let tree = dir(vec![("a.txt", file(b"alpha\n"))]);
-        let img = mkfs::build_image(tree, blkszbits).expect("build");
+        let img = DiskImage::build(tree, blkszbits);
         assert!(has_checksum(&img), "blkszbits {blkszbits}");
-        open_bytes(img).unwrap_or_else(|e| panic!("blkszbits {blkszbits}: {e}"));
+        img.try_open()
+            .unwrap_or_else(|e| panic!("blkszbits {blkszbits}: {e}"));
     }
 }
 
@@ -124,9 +119,10 @@ fn every_block_size_this_writer_emits_verifies() {
 fn a_block_of_1_kib_or_less_carries_no_checksum() {
     for blkszbits in [9u8, 10] {
         let tree = dir(vec![("a.txt", file(b"alpha\n"))]);
-        let img = mkfs::build_image(tree, blkszbits).expect("build");
+        let img = DiskImage::build(tree, blkszbits);
         assert!(!has_checksum(&img), "blkszbits {blkszbits}");
-        open_bytes(img).unwrap_or_else(|e| panic!("blkszbits {blkszbits}: {e}"));
+        img.try_open()
+            .unwrap_or_else(|e| panic!("blkszbits {blkszbits}: {e}"));
     }
 }
 
@@ -157,17 +153,15 @@ fn oracle_every_block_size_verifies_and_damage_is_refused() {
             continue;
         }
         verified.push(bs);
-        let built = build_with_mkfs_erofs(&[&flag], &tree);
-        // Two files of under 10 KiB between them, so the image is small by
-        // construction; the damage edits it in memory.
-        let img = read_small_file(&built.path);
+        let img = build_with_mkfs_erofs(&[&flag], &tree);
         assert!(has_checksum(&img), "mkfs.erofs {flag} wrote no checksum");
-        let fs = open_bytes(img.clone())
+        let fs = img
+            .try_open()
             .unwrap_or_else(|e| panic!("mkfs.erofs {flag} image must verify: {e}"));
         assert!(fs.lookup_path("/sub/b.txt").is_ok(), "{flag}");
 
-        let mut damaged = img;
-        damaged[UUID_AT] ^= 0x01;
+        let damaged = img.copy();
+        flip(&damaged, UUID_AT, 0x01);
         assert_refused_for_checksum(damaged, &format!("mkfs.erofs {flag}, uuid bit flipped"));
     }
     for required in ["512", "1024", "4096"] {
@@ -196,33 +190,34 @@ fn oracle_every_block_size_verifies_and_damage_is_refused() {
 /// altered fields were accepted. Found by Greptile on #103.
 #[test]
 fn the_superblock_returned_is_the_one_that_was_verified() {
+    // A device over the image's file that alters its first answer: not an
+    // image in memory, a wrapper around the one on disk.
     struct Shifty {
-        image: Vec<u8>,
+        image: Arc<dyn BlockRead>,
         first: std::sync::atomic::AtomicBool,
     }
     impl BlockRead for Shifty {
         fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
-            let o = offset as usize;
-            buf.copy_from_slice(&self.image[o..o + buf.len()]);
+            self.image.read_at(offset, buf)?;
             if offset == 1024 && self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 // The same bytes the checksum covers, one field altered.
-                buf[UUID_AT - 1024] ^= 0x01;
+                buf[(UUID_AT - 1024) as usize] ^= 0x01;
             }
             Ok(())
         }
         fn size_bytes(&self) -> u64 {
-            self.image.len() as u64
+            self.image.size_bytes()
         }
     }
     let tree = dir(vec![("a.txt", file(b"alpha\n"))]);
-    let image = mkfs::build_image(tree, 12).expect("build");
+    let image = DiskImage::build(tree, 12);
     assert!(
         has_checksum(&image),
         "fixture: the writer stamps a checksum"
     );
-    let original = image[UUID_AT];
+    let original = image.read(UUID_AT, 1)[0];
     let dev = Shifty {
-        image,
+        image: image.device(),
         first: std::sync::atomic::AtomicBool::new(true),
     };
     let sb = fs_erofs::superblock::read(&dev).expect("the second read is the valid image");

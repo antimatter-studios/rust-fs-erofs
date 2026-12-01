@@ -6,7 +6,9 @@ mod cli_support;
 mod common;
 
 use cli_support::*;
-use fs_erofs_test_support::assert_file_bytes;
+use fs_erofs_test_support::{
+    assert_file_bytes, assert_image_unchanged, snapshot_image, ImageSnapshot,
+};
 use std::fs::File;
 use std::io::Seek;
 use std::path::{Path, PathBuf};
@@ -15,15 +17,16 @@ use std::time::{Duration, Instant};
 
 const REFUSAL: &str = "{\"error\": \"import: EROFS is read-only; build a new image with mkfs.erofs instead\", \"code\": 3}\n";
 
-fn image(root: &Path) -> (PathBuf, Vec<u8>) {
-    let bytes = fs_erofs::mkfs::build_image(
+/// An image built into `root`, and a copy of it as built, on disk.
+fn image(root: &Path) -> (PathBuf, ImageSnapshot) {
+    let target = root.join("target.erofs");
+    common::build_image_file(
+        &target,
         common::dir(vec![("existing", common::file(b"keep these bytes"))]),
         12,
-    )
-    .unwrap();
-    let target = root.join("target.erofs");
-    std::fs::write(&target, &bytes).unwrap();
-    (target, bytes)
+    );
+    let before = snapshot_image(&target);
+    (target, before)
 }
 
 fn import(target: &Path, source: &Path) -> Command {
@@ -86,7 +89,7 @@ fn stdin_offset_and_every_image_byte_survive_import_refusal() {
         cmd.args(flags).stdin(input.try_clone().unwrap());
         refused_as(bounded(cmd), flags.contains(&"--text"));
         assert_eq!(input.stream_position().unwrap(), 0, "stdin was consumed");
-        assert_file_bytes(&target, &before, "import changed the image");
+        assert_image_unchanged(&target, &before, "import changed the image");
     }
 }
 
@@ -104,7 +107,7 @@ fn refusal_precedes_source_and_image_validation() {
             refused(bounded(cmd));
         }
     }
-    assert_file_bytes(&target, &before, "import changed the image");
+    assert_image_unchanged(&target, &before, "import changed the image");
     assert_file_bytes(&source, b"source bytes", "import changed the source");
     assert!(!absent.exists());
 }
@@ -134,7 +137,7 @@ fn a_source_fifo_without_a_writer_is_never_opened() {
     let source = root.join("source.fifo");
     fifo(&source);
     refused(bounded(import(&target, &source)));
-    assert_file_bytes(&target, &before, "import changed the image");
+    assert_image_unchanged(&target, &before, "import changed the image");
 }
 
 #[test]

@@ -16,56 +16,38 @@
 //! verified (#52).
 
 mod common;
-use common::{dir, file, MemDev};
+use common::{dir, file, reseal_superblock, DiskImage};
 
-use fs_core::BlockRead;
-use fs_erofs::{mkfs, Error, Filesystem};
-use std::sync::Arc;
+use fs_erofs::Error;
 
-const SB: usize = 1024;
-const CHECKSUM_AT: usize = SB + 0x04;
-const FEATURE_COMPAT_AT: usize = SB + 0x08;
-const BLKSZBITS_AT: usize = SB + 0x0C;
-const DIRBLKBITS_AT: usize = SB + 0x5A;
+const SB: u64 = 1024;
+const DIRBLKBITS_AT: u64 = SB + 0x5A;
 
-fn image_with_dirblkbits(value: u8) -> Vec<u8> {
+/// An image whose superblock names `value` as its directory block size,
+/// its checksum recomputed over the edit (`common::reseal_superblock`:
+/// CRC32C over the superblock to the end of its block, checksum field
+/// zeroed, no final XOR -- `Superblock::verify_checksum`).
+fn image_with_dirblkbits(value: u8) -> DiskImage {
     let tree = dir(vec![
         ("a.txt", file(b"alpha\n")),
         ("sub", dir(vec![("b.txt", file(b"beta\n"))])),
     ]);
-    let mut img = mkfs::build_image(tree, 12).expect("build image");
+    let img = DiskImage::build(tree, 12);
     assert_eq!(
-        img[DIRBLKBITS_AT], 0,
+        img.read(DIRBLKBITS_AT, 1)[0],
+        0,
         "the writer is expected to write zero"
     );
-    img[DIRBLKBITS_AT] = value;
-
-    let compat = u32::from_le_bytes(
-        img[FEATURE_COMPAT_AT..FEATURE_COMPAT_AT + 4]
-            .try_into()
-            .unwrap(),
-    );
-    if compat & 1 != 0 {
-        // CRC32C over the superblock to the end of its block, checksum
-        // field zeroed, no final XOR -- `Superblock::verify_checksum`.
-        let block_size = 1usize << img[BLKSZBITS_AT];
-        let want_len = block_size - SB % block_size;
-        let mut span = img[SB..SB + want_len].to_vec();
-        span[4..8].fill(0);
-        let crc = crc32c::crc32c(&span) ^ 0xFFFF_FFFF;
-        img[CHECKSUM_AT..CHECKSUM_AT + 4].copy_from_slice(&crc.to_le_bytes());
-    }
+    img.write(DIRBLKBITS_AT, &[value]);
+    reseal_superblock(&img);
     img
-}
-
-fn open_bytes(img: Vec<u8>) -> Result<Filesystem, Error> {
-    Filesystem::open(Arc::new(MemDev::new(img)) as Arc<dyn BlockRead>)
 }
 
 #[test]
 fn a_directory_block_size_other_than_the_block_size_is_refused() {
     for value in [1u8, 9, 12, 13, 16] {
-        match open_bytes(image_with_dirblkbits(value)) {
+        let image = image_with_dirblkbits(value);
+        match image.try_open() {
             Err(Error::BadSuperblock(why)) => assert!(
                 why.contains("dirblkbits"),
                 "dirblkbits {value} refused, but the reason {why:?} does not name it"
@@ -83,7 +65,8 @@ fn a_directory_block_size_other_than_the_block_size_is_refused() {
 /// directory block is the filesystem block, and must still open and list.
 #[test]
 fn zero_still_lists() {
-    let fs = open_bytes(image_with_dirblkbits(0)).expect("dirblkbits 0 must open");
+    let image = image_with_dirblkbits(0);
+    let fs = image.try_open().expect("dirblkbits 0 must open");
     let root = fs.root_inode().expect("root");
     let mut names: Vec<Vec<u8>> = fs
         .read_dir(&root)

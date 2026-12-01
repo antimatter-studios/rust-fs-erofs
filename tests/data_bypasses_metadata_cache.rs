@@ -10,7 +10,7 @@
 //! The counter sits below the cache, so it reports what reached the device.
 
 mod common;
-use common::{dir, file};
+use common::{dir, file, DiskImage};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_erofs::fs::DEFAULT_METADATA_CACHE_BLOCKS;
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 const BIG: usize = 2 * 1024 * 1024;
 
-fn fixture() -> Vec<u8> {
+fn fixture() -> DiskImage {
     let names: Vec<String> = (0..8).map(|d| format!("d{d}")).collect();
     let leaves: Vec<Vec<String>> = (0..8)
         .map(|d| (0..20).map(|f| format!("f{d}_{f}.txt")).collect())
@@ -40,7 +40,7 @@ fn fixture() -> Vec<u8> {
     // Varied bytes, so nothing about the data is compressible or sparse.
     let big: Vec<u8> = (0..BIG).map(|i| (i * 7 + i / 4093) as u8).collect();
     top.push(("big.bin", file(&big)));
-    mkfs::build_image(dir(top), 12).expect("build the fixture")
+    DiskImage::build(dir(top), 12)
 }
 
 fn walk(fs: &Filesystem) -> usize {
@@ -57,8 +57,7 @@ fn walk(fs: &Filesystem) -> usize {
 
 #[test]
 fn reading_a_large_file_leaves_warm_metadata_warm() {
-    let tmp = tempfile::NamedTempFile::new().expect("temp image");
-    std::fs::write(tmp.path(), fixture()).expect("write the fixture");
+    let tmp = fixture();
     let counting = Arc::new(CountingDevice::new(Arc::new(
         FileDevice::open(tmp.path()).expect("open"),
     )));

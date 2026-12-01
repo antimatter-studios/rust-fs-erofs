@@ -12,8 +12,9 @@
 
 mod common;
 
-use common::{dir, file, open_image};
+use common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{self, BuildOptions, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
+use fs_erofs_test_support::{assert_file_bytes, ScratchDir};
 use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -59,9 +60,9 @@ fn a_streamed_file_builds_the_same_image_as_the_same_bytes_in_memory() {
             )
         })
         .collect());
-    assert_eq!(
-        mkfs::build_image(in_memory, 12).unwrap(),
-        mkfs::build_image(from_readers, 12).unwrap()
+    DiskImage::build(in_memory, 12).assert_same_as(
+        &DiskImage::build(from_readers, 12),
+        "a streamed file builds the same image as the same bytes in memory",
     );
 }
 
@@ -95,12 +96,12 @@ fn every_content_is_opened_once_and_read_once_and_reads_back() {
         }));
         (name, node)
     });
-    let img = mkfs::build_image(dir(entries.into_iter().collect()), 12).unwrap();
+    let img = DiskImage::build(dir(entries.into_iter().collect()), 12);
     assert_eq!(opens.load(Ordering::SeqCst), sizes().len());
     let total: usize = sizes().iter().map(|(_, len)| len).sum();
     assert_eq!(read.load(Ordering::SeqCst), total, "each byte read once");
 
-    let fs = open_image(img);
+    let fs = img.open();
     for (name, len) in sizes() {
         let inode = fs.lookup_path(&format!("/{name}")).unwrap();
         assert_eq!(inode.size, len as u64, "{name}");
@@ -122,7 +123,7 @@ fn content_shorter_or_longer_than_its_size_is_refused() {
             Ok(Cursor::new(vec![1u8; actual]))
         }));
         assert!(
-            mkfs::build_image(dir(vec![("f", node)]), 12).is_err(),
+            DiskImage::try_build(dir(vec![("f", node)]), 12).is_err(),
             "{label}: content of {actual} bytes declared as {declared}"
         );
     }
@@ -144,11 +145,18 @@ fn build_image_to_writes_what_build_image_with_returns() {
         mtime_is_build_time: true,
         ..BuildOptions::default()
     };
-    let mut sink = Cursor::new(Vec::new());
+    let scratch = ScratchDir::new("build-image-to");
+    let path = scratch.join("image.img");
+    let mut sink = std::fs::File::create(&path).unwrap();
     let len = mkfs::build_image_to(tree(), 12, options(), &mut sink).unwrap();
-    let img = sink.into_inner();
+    drop(sink);
+    // THE ONE IMAGE IN MEMORY IN THIS SUITE, ON PURPOSE: `build_image_with`
+    // is the public API that returns an image as a `Vec`, and this is the
+    // test that it is `build_image_to`'s image. A tree of two small files,
+    // about 20 KiB.
+    let img = mkfs::build_image_with(tree(), 12, options()).unwrap();
     assert_eq!(len, img.len() as u64);
-    assert_eq!(img, mkfs::build_image_with(tree(), 12, options()).unwrap());
+    assert_file_bytes(&path, &img, "build_image_to and build_image_with");
 }
 
 /// The layout that lets one pass write the file data: data first, from
@@ -156,8 +164,8 @@ fn build_image_to_writes_what_build_image_with_returns() {
 /// the superblock records.
 #[test]
 fn the_metadata_area_follows_the_file_data() {
-    let img = mkfs::build_image(dir(vec![("big", file(&pattern(300_001, 3)))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("big", file(&pattern(300_001, 3)))]), 12);
+    let fs = img.open();
     let big = fs.lookup_path("/big").unwrap();
     // Its whole blocks; the last partial one is inline, after the inode.
     let data_blocks = (big.size / 4096) as u32;
@@ -218,13 +226,13 @@ fn contents_that_borrow_build_and_read_back() {
             threads: 2,
             ..BuildOptions::default()
         };
-        let img = mkfs::build_image_with(borrowing_tree(&buf, &opens), 12, options).unwrap();
+        let img = DiskImage::build_with(borrowing_tree(&buf, &opens), 12, options);
         assert_eq!(
             opens.load(Ordering::SeqCst),
             4,
             "{compression:?}: each content opened once"
         );
-        let fs = open_image(img);
+        let fs = img.open();
         for (name, len) in [
             ("small", 700),
             ("block", 4096),

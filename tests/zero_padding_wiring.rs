@@ -18,19 +18,14 @@
 //! checksum is verified (#52).
 
 mod common;
-use common::{dir, MemDev};
+use common::{dir, reseal_superblock, DiskImage};
 
-use fs_core::BlockRead;
+use fs_erofs::mkfs;
 use fs_erofs::superblock::EROFS_FEATURE_INCOMPAT_ZERO_PADDING;
 use fs_erofs::zmap::{ZMap, Z_EROFS_LCLUSTER_TYPE_PLAIN};
-use fs_erofs::{mkfs, Filesystem};
-use std::sync::Arc;
 
-const SB: usize = 1024;
-const CHECKSUM_AT: usize = SB + 0x04;
-const FEATURE_COMPAT_AT: usize = SB + 0x08;
-const BLKSZBITS_AT: usize = SB + 0x0C;
-const FEATURE_INCOMPAT_AT: usize = SB + 0x50;
+const SB: u64 = 1024;
+const FEATURE_INCOMPAT_AT: u64 = SB + 0x50;
 const BS: usize = 4096;
 
 fn data() -> Vec<u8> {
@@ -56,13 +51,13 @@ fn stored_deflate(payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn u32_at(img: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(img[at..at + 4].try_into().unwrap())
+fn u32_at(img: &DiskImage, at: u64) -> u32 {
+    u32::from_le_bytes(img.read(at, 4).try_into().unwrap())
 }
 
 /// An image whose one compressed file's pcluster holds `stored_deflate`
 /// LEFT-aligned (no pad), with ZERO_PADDING cleared.
-fn unpadded_image() -> Vec<u8> {
+fn unpadded_image() -> DiskImage {
     let tree = dir(vec![(
         "f.txt",
         mkfs::Node::CompressedFile(mkfs::CompressedFileSpec {
@@ -77,7 +72,7 @@ fn unpadded_image() -> Vec<u8> {
             target_pcluster_blocks: mkfs::CompressedFileSpec::default_target_pcluster_blocks(),
         }),
     )]);
-    let mut img = mkfs::build_image(tree, 12).expect("build image");
+    let img = DiskImage::build(tree, 12);
     assert_ne!(
         u32_at(&img, FEATURE_INCOMPAT_AT) & EROFS_FEATURE_INCOMPAT_ZERO_PADDING,
         0,
@@ -86,12 +81,11 @@ fn unpadded_image() -> Vec<u8> {
 
     // Where the file's one pcluster lives, asked of the reader's own map.
     let blkaddr = {
-        let fs = Filesystem::open(Arc::new(MemDev::new(img.clone())) as Arc<dyn BlockRead>)
-            .expect("open the unmodified image");
+        let fs = img.try_open().expect("open the unmodified image");
         let inode = fs.lookup_path("/f.txt").expect("lookup");
-        let dev = MemDev::new(img.clone());
-        let zmap = ZMap::open(&dev, fs.superblock(), &inode).expect("zmap");
-        let extent = zmap.pcluster_extent(&dev, 0).expect("extent");
+        let dev = img.device();
+        let zmap = ZMap::open(&*dev, fs.superblock(), &inode).expect("zmap");
+        let extent = zmap.pcluster_extent(&*dev, 0).expect("extent");
         assert_ne!(
             extent.cluster_type, Z_EROFS_LCLUSTER_TYPE_PLAIN,
             "not compressed"
@@ -101,35 +95,27 @@ fn unpadded_image() -> Vec<u8> {
             (0, data().len() as u64),
             "expected one pcluster covering the whole file"
         );
-        extent.pcluster_blkaddr as usize
+        extent.pcluster_blkaddr as u64
     };
 
     let frame = stored_deflate(&data());
     assert!(frame.len() <= BS);
-    let block = &mut img[blkaddr * BS..(blkaddr + 1) * BS];
-    block.fill(0);
+    let mut block = vec![0u8; BS];
     block[..frame.len()].copy_from_slice(&frame);
+    img.write(blkaddr * BS as u64, &block);
 
     let incompat = u32_at(&img, FEATURE_INCOMPAT_AT) & !EROFS_FEATURE_INCOMPAT_ZERO_PADDING;
-    img[FEATURE_INCOMPAT_AT..FEATURE_INCOMPAT_AT + 4].copy_from_slice(&incompat.to_le_bytes());
-    if u32_at(&img, FEATURE_COMPAT_AT) & 1 != 0 {
-        // CRC32C over the superblock to the end of its block, checksum
-        // field zeroed, no final XOR -- `Superblock::verify_checksum`.
-        let block_size = 1usize << img[BLKSZBITS_AT];
-        let want_len = block_size - SB % block_size;
-        let mut span = img[SB..SB + want_len].to_vec();
-        span[4..8].fill(0);
-        let crc = crc32c::crc32c(&span) ^ 0xFFFF_FFFF;
-        img[CHECKSUM_AT..CHECKSUM_AT + 4].copy_from_slice(&crc.to_le_bytes());
-    }
+    img.write(FEATURE_INCOMPAT_AT, &incompat.to_le_bytes());
+    // CRC32C over the superblock to the end of its block, checksum field
+    // zeroed, no final XOR -- `Superblock::verify_checksum`.
+    reseal_superblock(&img);
     img
 }
 
 #[test]
 fn with_zero_padding_clear_a_leading_zero_is_part_of_the_frame() {
     let img = unpadded_image();
-    let fs = Filesystem::open(Arc::new(MemDev::new(img)) as Arc<dyn BlockRead>)
-        .expect("open the unpadded image");
+    let fs = img.try_open().expect("open the unpadded image");
     assert_eq!(
         fs.superblock().feature_incompat & EROFS_FEATURE_INCOMPAT_ZERO_PADDING,
         0,

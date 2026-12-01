@@ -10,19 +10,9 @@
 
 mod common;
 
-use common::{dir, file, open_image_path};
+use common::{dir, file, open_image_path, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::oracle;
-/// Write `bytes` into the repository's scratch directory and return the
-/// path plus the guard that deletes it.
-///
-/// INSIDE THE REPOSITORY, not under /tmp: the guest sees this tree and
-/// nothing else of the host, so an image anywhere else is a path the
-/// tool asked to read it cannot open.
-fn stage_image(bytes: &[u8]) -> (std::path::PathBuf, fs_erofs_test_support::ScratchDir) {
-    common::stage_image("writer", bytes)
-}
-
 fn run_fsck(path: &std::path::Path) -> (Option<i32>, String, String) {
     let out = oracle("fsck.erofs").arg(path).output();
     (
@@ -44,17 +34,16 @@ fn run_dump(path: &std::path::Path) -> (Option<i32>, String, String) {
 
 #[test]
 fn fsck_passes_on_simple_tree() {
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             ("a.txt", file(b"hello\n")),
             ("b.bin", file(&vec![0u8; 4096])),
             ("sub", dir(vec![("c.txt", file(b"nested\n"))])),
         ]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -64,9 +53,9 @@ fn fsck_passes_on_simple_tree() {
 
 #[test]
 fn fsck_passes_on_empty_dir() {
-    let img = mkfs::build_image(dir(vec![]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -78,9 +67,9 @@ fn fsck_passes_on_empty_dir() {
 fn fsck_passes_on_multi_block_file() {
     // 50 KiB file -> spans many blocks at default 4 KiB.
     let payload: Vec<u8> = (0..50_000u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -90,16 +79,16 @@ fn fsck_passes_on_multi_block_file() {
 
 #[test]
 fn dump_superblock_matches_our_reader() {
-    let img = mkfs::build_image(dir(vec![("a.txt", file(b"hello\n"))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_dump(&path);
+    let img = DiskImage::build(dir(vec![("a.txt", file(b"hello\n"))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_dump(path);
     if code != Some(0) {
         // dump.erofs may itself reject our writer's output if a feature
         // bit is wrong; surface the diagnostic.
         panic!("dump.erofs failed: {code:?}\nstdout: {stdout}\nstderr: {stderr}");
     }
 
-    let fs = open_image_path(&path);
+    let fs = open_image_path(path);
     let sb = fs.superblock();
 
     // dump.erofs prints "Filesystem blocksize: <n>" etc. Validate the
@@ -120,9 +109,9 @@ fn dump_superblock_matches_our_reader() {
 #[test]
 fn fsck_passes_on_blksize_512() {
     let payload: Vec<u8> = (0..1500u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 9).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 9);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -139,9 +128,9 @@ fn fsck_passes_on_wide_dir_500() {
         let leaked: &'static str = Box::leak(name.into_boxed_str());
         entries.push((leaked, file(body.as_bytes())));
     }
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(entries), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -151,9 +140,9 @@ fn fsck_passes_on_wide_dir_500() {
 
 #[test]
 fn fsck_passes_on_flat_inline() {
-    let img = mkfs::build_image(dir(vec![("tiny.bin", file(b"tiny content"))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("tiny.bin", file(b"tiny content"))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -173,9 +162,9 @@ fn fsck_passes_on_extended_inode() {
         },
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("f.txt", f)]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("f.txt", f)]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -196,9 +185,9 @@ fn fsck_passes_on_xattrs() {
         meta: mkfs::NodeMeta::default(),
         xattrs,
     };
-    let img = mkfs::build_image(dir(vec![("f.txt", f)]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("f.txt", f)]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -245,9 +234,9 @@ fn fsck_passes_on_special_files() {
             },
         ),
     ];
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(entries), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -268,9 +257,9 @@ fn fsck_passes_on_chunked_file() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("c.bin", f)]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("c.bin", f)]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -291,9 +280,9 @@ fn fsck_passes_on_chunked_file_indexed() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("c.bin", f)]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("c.bin", f)]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -336,9 +325,9 @@ fn compressed_lz4_compacted2b(data: &[u8], ztailpacking: bool) -> mkfs::Node<'st
 #[test]
 fn fsck_passes_on_compressed_lz4_small() {
     let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-    let img = mkfs::build_image(dir(vec![("c.bin", compressed_lz4(&payload))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("c.bin", compressed_lz4(&payload))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -353,9 +342,9 @@ fn fsck_passes_on_compressed_lz4_multi_lcluster() {
     // engages on every lcluster.
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'a'; 5 * bs];
-    let img = mkfs::build_image(dir(vec![("big.bin", compressed_lz4(&payload))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("big.bin", compressed_lz4(&payload))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -377,9 +366,9 @@ fn fsck_passes_on_compressed_lz4_incompressible() {
             .wrapping_add(1442695040888963407);
         payload.push((state >> 56) as u8);
     }
-    let img = mkfs::build_image(dir(vec![("r.bin", compressed_lz4(&payload))]), 12).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build(dir(vec![("r.bin", compressed_lz4(&payload))]), 12);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -392,13 +381,12 @@ fn fsck_passes_on_compressed_lz4_incompressible() {
 #[test]
 fn fsck_passes_on_compacted2b_small() {
     let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![("c.bin", compressed_lz4_compacted2b(&payload, false))]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -411,13 +399,12 @@ fn fsck_passes_on_compacted2b_multi_pack() {
     // 12 lclusters at 4 KiB blocks: 1 pack of 6 (initial) + 3 4B packs.
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'a'; 12 * bs];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![("c.bin", compressed_lz4_compacted2b(&payload, false))]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -431,13 +418,12 @@ fn fsck_passes_on_compacted2b_2b_middle_region() {
     // 2B pack + 6 initial 4B-form entries).
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'b'; 22 * bs];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![("c.bin", compressed_lz4_compacted2b(&payload, false))]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -448,13 +434,12 @@ fn fsck_passes_on_compacted2b_2b_middle_region() {
 #[test]
 fn fsck_passes_on_compacted2b_ztailpacking() {
     let payload = b"hello compressed inline tail bytes pattern\n".repeat(10);
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![("c.bin", compressed_lz4_compacted2b(&payload, true))]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -491,16 +476,15 @@ fn fsck_passes_on_collated_compressed() {
     // squashes into far fewer pclusters than lclusters. Verifies
     // fsck.erofs accepts the resulting NONHEAD-bearing index area.
     let payload: Vec<u8> = vec![b'k'; 64 * 1024];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "c.bin",
             collated_lz4_test_node(&payload, 1, mkfs::CompressedIndexFormat::Compacted2B),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -515,16 +499,15 @@ fn fsck_passes_on_collated_compressed_legacy_index() {
     // entry; fsck must accept the NONHEAD's `delta[0]` walk-back.
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'q'; 4 * bs];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "c.bin",
             collated_lz4_test_node(&payload, 1, mkfs::CompressedIndexFormat::Legacy),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -553,16 +536,15 @@ fn compressed_with(algo: mkfs::CompressedAlgo, data: &[u8]) -> mkfs::Node<'stati
 #[test]
 fn fsck_passes_on_compressed_lzma_small() {
     let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "c.bin",
             compressed_with(mkfs::CompressedAlgo::Lzma, &payload),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -575,16 +557,15 @@ fn fsck_passes_on_compressed_lzma_multi_lcluster() {
     // 5 lclusters of repeating bytes -> highly compressible LZMA frames.
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'a'; 5 * bs];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "big.bin",
             compressed_with(mkfs::CompressedAlgo::Lzma, &payload),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -595,16 +576,15 @@ fn fsck_passes_on_compressed_lzma_multi_lcluster() {
 #[test]
 fn fsck_passes_on_compressed_deflate_small() {
     let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "c.bin",
             compressed_with(mkfs::CompressedAlgo::Deflate, &payload),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -616,16 +596,15 @@ fn fsck_passes_on_compressed_deflate_small() {
 fn fsck_passes_on_compressed_deflate_multi_lcluster() {
     let bs: usize = 4096;
     let payload: Vec<u8> = vec![b'a'; 5 * bs];
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "big.bin",
             compressed_with(mkfs::CompressedAlgo::Deflate, &payload),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -645,17 +624,16 @@ fn fsck_validates_sb_checksum() {
     // Any non-trivial tree exercises the writer's SB checksum emission.
     // fsck.erofs explicitly verifies the CRC when feature_compat bit 0 is
     // set; this test fails fast if the bit is set but the CRC is wrong.
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             ("a.txt", file(b"alpha\n")),
             ("b.txt", file(b"bravo\n")),
             ("sub", dir(vec![("c.txt", file(b"charlie\n"))])),
         ]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -669,7 +647,7 @@ fn fsck_validates_dirent_hash_order() {
     // fsck.erofs walks every dir block and validates the hash-sort
     // invariant internally; if our writer emitted the entries in any
     // order other than non-decreasing full_name_hash, fsck would reject.
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             ("zebra", file(b"z")),
             ("apple", file(b"a")),
@@ -679,10 +657,9 @@ fn fsck_validates_dirent_hash_order() {
             ("durian", file(b"d")),
         ]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -698,7 +675,7 @@ fn dump_validates_dirent_hash_order() {
     // don't parse dump.erofs's free-form output here; a successful
     // fsck/dump round-trip on a tree whose alphabetical and hash orders
     // diverge is the load-bearing signal.
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![
             ("zebra", file(b"z")),
             ("apple", file(b"a")),
@@ -706,13 +683,12 @@ fn dump_validates_dirent_hash_order() {
             ("banana", file(b"b")),
         ]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
+    );
+    let path = img.path();
     let out = oracle("dump.erofs")
         .arg("--ls")
         .arg("--path=/")
-        .arg(&path)
+        .arg(path)
         .output();
     // NO SOFT SKIP ON AN OLDER dump.erofs. This used to return early
     // when `--ls` was refused, which is what an erofs-utils older than
@@ -754,9 +730,9 @@ fn fsck_passes_on_image_with_xattr_prefix_dict() {
         ],
         ..mkfs::BuildOptions::default()
     };
-    let img = mkfs::build_image_with(dir(vec![("a.txt", file(b"hello\n"))]), 12, opts).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build_with(dir(vec![("a.txt", file(b"hello\n"))]), 12, opts);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -790,9 +766,9 @@ fn fsck_passes_on_image_with_compr_cfgs() {
         ztailpacking: false,
         target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
     });
-    let img = mkfs::build_image_with(dir(vec![("c.bin", n)]), 12, opts).unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let img = DiskImage::build_with(dir(vec![("c.bin", n)]), 12, opts);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -827,17 +803,17 @@ fn fsck_passes_on_image_with_lz4_compr_cfgs() {
         ztailpacking: false,
         target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
     });
-    let img = mkfs::build_image_with(dir(vec![("c.bin", n)]), 12, opts).unwrap();
+    let img = DiskImage::build_with(dir(vec![("c.bin", n)]), 12, opts);
     // The blob follows the 128-byte superblock at byte 1152: size 14,
     // max_distance, then max_pcluster_blks -- one, the only pcluster
     // size this writer makes.
     assert_eq!(
-        &img[1152..1158],
+        &img.read(1152, 6)[..],
         &[0x0e, 0x00, 0xff, 0xff, 0x01, 0x00],
         "the LZ4 record's size, max_distance and max_pcluster_blks"
     );
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -850,7 +826,7 @@ fn fsck_passes_on_image_with_correct_nlink() {
     // Tree with multiple subdirs at one level so writer's nlink math
     // (2 + child_dirs) is exercised. fsck.erofs may or may not check
     // nlink, but it MUST NOT reject a tree whose nlink is correct.
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "a",
             dir(vec![
@@ -860,10 +836,9 @@ fn fsck_passes_on_image_with_correct_nlink() {
             ]),
         )]),
         12,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
@@ -883,24 +858,23 @@ fn uuid_and_build_time_reach_dump_and_fsck_accepts_the_compact_inodes() {
         mtime_is_build_time: true,
         ..mkfs::BuildOptions::default()
     };
-    let img = mkfs::build_image_with(
+    let img = DiskImage::build_with(
         dir(vec![
             ("a.txt", file(b"hello\n")),
             ("sub", dir(vec![("b.bin", file(&[3u8; 9000]))])),
         ]),
         12,
         options,
-    )
-    .unwrap();
-    let (path, _guard) = stage_image(&img);
-    let (code, stdout, stderr) = run_fsck(&path);
+    );
+    let path = img.path();
+    let (code, stdout, stderr) = run_fsck(path);
     assert_eq!(
         code,
         Some(0),
         "fsck.erofs failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
 
-    let (code, stdout, stderr) = run_dump(&path);
+    let (code, stdout, stderr) = run_dump(path);
     assert_eq!(
         code,
         Some(0),
@@ -973,10 +947,9 @@ fn fsck_passes_on_every_inode_kind_streamed_into_a_sink() {
         mtime_is_build_time: true,
         ..mkfs::BuildOptions::default()
     };
-    let mut sink = std::io::Cursor::new(Vec::new());
-    mkfs::build_image_to(tree, 12, options, &mut sink).unwrap();
-    let (path, _guard) = stage_image(&sink.into_inner());
-    let (code, stdout, stderr) = run_fsck(&path);
+    // `build_with` is `mkfs::build_image_to` writing into a file.
+    let img = DiskImage::build_with(tree, 12, options);
+    let (code, stdout, stderr) = run_fsck(img.path());
     assert_eq!(
         code,
         Some(0),
@@ -1015,9 +988,9 @@ fn fsck_passes_on_contents_that_borrow_a_local_buffer() {
             threads: 1,
             ..mkfs::BuildOptions::default()
         };
-        let img = mkfs::build_image_with(tree, 12, options).unwrap();
-        let (path, _guard) = stage_image(&img);
-        let (code, stdout, stderr) = run_fsck(&path);
+        let img = DiskImage::build_with(tree, 12, options);
+        let path = img.path();
+        let (code, stdout, stderr) = run_fsck(path);
         assert_eq!(
             code,
             Some(0),

@@ -4,15 +4,15 @@
 
 mod common;
 
-use common::{dir, file, open_image};
+use common::{dir, file, DiskImage};
 use fs_erofs::mkfs;
 
 // ---- shape variants ----------------------------------------------------
 
 #[test]
 fn empty_dir() {
-    let img = mkfs::build_image(dir(vec![]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![]), 12);
+    let fs = img.open();
     let root = fs.root_inode().unwrap();
     let entries = fs.read_dir(&root).unwrap();
     // Always at least "." and ".."
@@ -21,8 +21,8 @@ fn empty_dir() {
 
 #[test]
 fn single_file() {
-    let img = mkfs::build_image(dir(vec![("a.txt", file(b"hello"))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("a.txt", file(b"hello"))]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/a.txt").unwrap();
     assert_eq!(inode.size, 5);
     let mut buf = vec![0u8; 5];
@@ -40,8 +40,8 @@ fn nested_dirs() {
             dir(vec![("c", dir(vec![("leaf.txt", file(b"deep"))]))]),
         )]),
     )]);
-    let img = mkfs::build_image(tree, 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(tree, 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/a/b/c/leaf.txt").unwrap();
     let mut buf = vec![0u8; 4];
     fs.read_file(&inode, 0, &mut buf).unwrap();
@@ -57,8 +57,8 @@ fn wide_dir_50_entries() {
         let leaked: &'static str = Box::leak(name.into_boxed_str());
         entries.push((leaked, file(body.as_bytes())));
     }
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(entries), 12);
+    let fs = img.open();
     // Verify all 50 files are listed and readable.
     let root = fs.root_inode().unwrap();
     let listing = fs.read_dir(&root).unwrap();
@@ -85,8 +85,8 @@ fn deep_nesting_10_levels() {
         let child_name = if i == 9 { "leaf.txt" } else { leaked };
         node = dir(vec![(child_name, node)]);
     }
-    let img = mkfs::build_image(node, 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(node, 12);
+    let fs = img.open();
     // The path is /leaf.txt at the top-most level, then we drill back
     // inward via successive lookups -- depending on naming. Re-derive
     // the expected path from the structure we actually built.
@@ -114,23 +114,23 @@ fn read_back(fs: &fs_erofs::Filesystem, path: &str, expected: &[u8]) {
 
 #[test]
 fn empty_file() {
-    let img = mkfs::build_image(dir(vec![("e.txt", file(b""))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("e.txt", file(b""))]), 12);
+    let fs = img.open();
     read_back(&fs, "/e.txt", b"");
 }
 
 #[test]
 fn single_byte_file() {
-    let img = mkfs::build_image(dir(vec![("b.bin", file(b"X"))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("b.bin", file(b"X"))]), 12);
+    let fs = img.open();
     read_back(&fs, "/b.bin", b"X");
 }
 
 #[test]
 fn sub_block_file_100b() {
     let payload: Vec<u8> = (0..100).map(|i| i as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     read_back(&fs, "/p.bin", &payload);
 }
 
@@ -138,16 +138,16 @@ fn sub_block_file_100b() {
 fn exactly_block_size_file() {
     // 4 KiB at blkszbits=12.
     let payload: Vec<u8> = (0..4096).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     read_back(&fs, "/p.bin", &payload);
 }
 
 #[test]
 fn multi_block_file_200kb() {
     let payload: Vec<u8> = (0..200_000u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     read_back(&fs, "/p.bin", &payload);
 }
 
@@ -156,8 +156,8 @@ fn large_file_10mb() {
     let payload: Vec<u8> = (0..10 * 1024 * 1024u32)
         .map(|i| (i.wrapping_mul(2654435761) & 0xFF) as u8)
         .collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     read_back(&fs, "/p.bin", &payload);
 }
 
@@ -170,8 +170,8 @@ fn blksize_512() {
     // `meta_blkaddr` past the 1024+128 SB area so this no longer
     // collides at small block sizes.
     let payload: Vec<u8> = (0..1500u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 9).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 9);
+    let fs = img.open();
     assert_eq!(fs.superblock().block_size(), 512);
     read_back(&fs, "/p.bin", &payload);
 }
@@ -179,8 +179,8 @@ fn blksize_512() {
 #[test]
 fn blksize_4096_default() {
     let payload: Vec<u8> = (0..10_000u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     assert_eq!(fs.superblock().block_size(), 4096);
     read_back(&fs, "/p.bin", &payload);
 }
@@ -190,8 +190,8 @@ fn blksize_16384() {
     // 16 KiB blocks. A multi-block file at this block size also stresses
     // the writer's allocator.
     let payload: Vec<u8> = (0..50_000u32).map(|i| (i & 0xFF) as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 14).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 14);
+    let fs = img.open();
     assert_eq!(fs.superblock().block_size(), 16384);
     read_back(&fs, "/p.bin", &payload);
 }
@@ -210,8 +210,8 @@ fn wide_dir_500_entries() {
         let leaked: &'static str = Box::leak(name.into_boxed_str());
         entries.push((leaked, file(body.as_bytes())));
     }
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(entries), 12);
+    let fs = img.open();
     let root = fs.root_inode().unwrap();
     let listing = fs.read_dir(&root).unwrap();
     assert_eq!(listing.len(), 502); // 500 files + "." + ".."
@@ -239,8 +239,8 @@ fn dir_with_long_names() {
         let leaked: &'static str = Box::leak(name.into_boxed_str());
         entries.push((leaked, file(body.as_bytes())));
     }
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(entries), 12);
+    let fs = img.open();
     for i in 0..30 {
         let path = format!("/{}_{}", "a".repeat(200), i);
         let inode = fs.lookup_path(&path).unwrap();
@@ -266,15 +266,15 @@ fn file_with_xattrs() {
         meta: mkfs::NodeMeta::default(),
         xattrs,
     };
-    let img_bytes = mkfs::build_image(dir(vec![("f.txt", f)]), 12).unwrap();
-    let fs = open_image(img_bytes.clone());
+    let img_bytes = DiskImage::build(dir(vec![("f.txt", f)]), 12);
+    let fs = img_bytes.open();
     let inode = fs.lookup_path("/f.txt").unwrap();
     assert!(inode.xattr_icount > 0);
 
     let start = fs_erofs::Inode::iloc(fs.superblock(), inode.nid) + inode.on_disk_size as u64;
     let body_end = inode.body_end(fs.superblock());
     let len = (body_end - start) as usize;
-    let buf = &img_bytes[start as usize..start as usize + len];
+    let buf = &img_bytes.read(start, len);
 
     let (shared, entries) = parse_inline_xattrs(buf).unwrap();
     assert!(shared.is_empty());
@@ -315,14 +315,14 @@ fn file_with_acl() {
         meta: mkfs::NodeMeta::default(),
         xattrs,
     };
-    let img_bytes = mkfs::build_image(dir(vec![("f.txt", f)]), 12).unwrap();
-    let fs = open_image(img_bytes.clone());
+    let img_bytes = DiskImage::build(dir(vec![("f.txt", f)]), 12);
+    let fs = img_bytes.open();
     let inode = fs.lookup_path("/f.txt").unwrap();
 
     let start = fs_erofs::Inode::iloc(fs.superblock(), inode.nid) + inode.on_disk_size as u64;
     let body_end = inode.body_end(fs.superblock());
     let len = (body_end - start) as usize;
-    let buf = &img_bytes[start as usize..start as usize + len];
+    let buf = &img_bytes.read(start, len);
 
     let (_shared, entries) = parse_inline_xattrs(buf).unwrap();
     let access_entry = entries
@@ -383,8 +383,8 @@ fn special_files() {
             },
         ),
     ];
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(entries), 12);
+    let fs = img.open();
 
     let chr = fs.lookup_path("/chr").unwrap();
     assert!(chr.is_chrdev());
@@ -406,8 +406,8 @@ fn special_files() {
 fn flat_inline_small_file() {
     use fs_erofs::DataLayout;
     let payload: Vec<u8> = (0..100).map(|i| i as u8).collect();
-    let img = mkfs::build_image(dir(vec![("p.bin", file(&payload))]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("p.bin", file(&payload))]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/p.bin").unwrap();
     assert_eq!(inode.format.layout, DataLayout::FlatInline);
     let mut buf = vec![0u8; 100];
@@ -427,8 +427,8 @@ fn extended_inode_large_uid() {
         },
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("f.txt", f)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("f.txt", f)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/f.txt").unwrap();
     assert_eq!(inode.on_disk_size, 64);
     assert_eq!(inode.uid, 70_000);
@@ -448,8 +448,8 @@ fn chunked_file_with_hole() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("c.bin", f)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("c.bin", f)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/c.bin").unwrap();
     assert_eq!(inode.size, 3 * bs as u64);
 
@@ -476,8 +476,8 @@ fn empty_image_root_has_dot_and_dotdot() {
     // Tightens the existing `empty_dir` assertion: not just "len==2"
     // but specifically that the two entries are "." and ".." in the
     // EROFS-canonical order.
-    let img = mkfs::build_image(dir(vec![]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![]), 12);
+    let fs = img.open();
     let root = fs.root_inode().unwrap();
     let entries = fs.read_dir(&root).unwrap();
     assert_eq!(entries.len(), 2);
@@ -512,8 +512,8 @@ fn many_inodes_high_nid_resolves() {
         let leaked: &'static str = Box::leak(name.into_boxed_str());
         entries.push((leaked, file(body.as_bytes())));
     }
-    let img = mkfs::build_image(dir(entries), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(entries), 12);
+    let fs = img.open();
     let root = fs.root_inode().unwrap();
     let listing = fs.read_dir(&root).unwrap();
     // 200 + . + ..
@@ -546,8 +546,8 @@ fn symlink_relative_target_round_trips() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("link", link)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("link", link)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/link").unwrap();
     assert!(inode.is_symlink());
     let bytes = fs.read_symlink_target(&inode).unwrap();
@@ -566,8 +566,8 @@ fn symlink_short_target_inline_round_trips() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("s", link)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("s", link)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/s").unwrap();
     assert_eq!(fs.read_symlink_target(&inode).unwrap(), b"x");
 }
@@ -589,8 +589,8 @@ fn file_mtime_round_trips_via_extended_inode() {
         },
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("t.txt", f)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("t.txt", f)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/t.txt").unwrap();
     assert_eq!(
         inode.on_disk_size, 64,
@@ -617,8 +617,8 @@ fn chunked_file_indexed_form() {
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    let img = mkfs::build_image(dir(vec![("c.bin", f)]), 12).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build(dir(vec![("c.bin", f)]), 12);
+    let fs = img.open();
     let inode = fs.lookup_path("/c.bin").unwrap();
     assert_eq!(inode.size, 3 * bs as u64);
 
@@ -637,7 +637,7 @@ fn chunked_file_indexed_form() {
 /// Highly compressible payloads ensure mkfs collates multiple
 /// lclusters into a single pcluster — exactly the case the cache is
 /// meant to optimise.
-fn build_compressed_image(name: &str, payload: &[u8]) -> Vec<u8> {
+fn build_compressed_image(name: &str, payload: &[u8]) -> DiskImage {
     use mkfs::{
         CompressedAlgo, CompressedFileSpec, Node, NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE,
     };
@@ -657,7 +657,7 @@ fn build_compressed_image(name: &str, payload: &[u8]) -> Vec<u8> {
             target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
         }),
     );
-    mkfs::build_image(
+    DiskImage::build(
         mkfs::Node::Dir {
             mode: DEFAULT_DIR_MODE,
             entries,
@@ -666,7 +666,6 @@ fn build_compressed_image(name: &str, payload: &[u8]) -> Vec<u8> {
         },
         12,
     )
-    .unwrap()
 }
 
 #[test]
@@ -682,7 +681,7 @@ fn compressed_file_sequential_reads_use_cache() {
     let n_blocks: usize = 16;
     let payload: Vec<u8> = vec![b'C'; n_blocks * bs];
     let img = build_compressed_image("seq.bin", &payload);
-    let fs = open_image(img);
+    let fs = img.open();
     let inode = fs.lookup_path("/seq.bin").unwrap();
     assert_eq!(inode.size as usize, payload.len());
 
@@ -766,8 +765,8 @@ fn xattr_prefix_writer_then_reader_round_trip() {
             mkfs::XattrSpec::new(ns::USER, b"note".to_vec(), b"hello".to_vec()),
         ],
     };
-    let img = mkfs::build_image_with(dir(vec![("f.txt", f)]), 12, opts).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build_with(dir(vec![("f.txt", f)]), 12, opts);
+    let fs = img.open();
     let inode = fs.lookup_path("/f.txt").unwrap();
     let xattrs = fs.xattrs(&inode).unwrap();
     let names: Vec<(Vec<u8>, Vec<u8>)> = xattrs.into_iter().collect();
@@ -820,8 +819,8 @@ fn compr_cfgs_writer_then_reader_round_trip() {
         ztailpacking: false,
         target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
     });
-    let img = mkfs::build_image_with(dir(vec![("c.bin", n)]), 12, opts).unwrap();
-    let fs = open_image(img);
+    let img = DiskImage::build_with(dir(vec![("c.bin", n)]), 12, opts);
+    let fs = img.open();
     let cfgs = fs.compr_cfgs().expect("compr_cfgs parsed from SB");
     let lzma = cfgs.lzma.expect("lzma cfg present");
     assert_eq!(lzma.dict_size, 0x10000);

@@ -25,7 +25,7 @@
 mod common;
 
 use common::{
-    build_with_mkfs_erofs, dir, file, image_device, mixed_run_files, open_image_path, MemDev,
+    build_with_mkfs_erofs, dir, file, image_device, mixed_run_files, open_image_path, DiskImage,
 };
 use fs_core::BlockRead;
 use fs_erofs::{mkfs, Filesystem};
@@ -705,10 +705,9 @@ fn our_writer_image_readable_by_kernel_fixture() {
         ),
         ("plain.txt", file(b"alongside-plain\n")),
     ]);
-    let img = mkfs::build_image(tree, 12).unwrap();
-    let (path, _guard) = common::stage_image("writer-readable", &img);
+    let img = DiskImage::build(tree, 12);
     assert_fsck_clean(
-        path.to_str().expect("utf-8 image path"),
+        img.path().to_str().expect("utf-8 image path"),
         "our compressed writer output",
     );
 }
@@ -729,7 +728,7 @@ fn our_compacted2b_writer_sha256_round_trip_1mib() {
         .collect();
     let want_hash = sha256(&payload);
 
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "big.bin",
             mkfs::Node::CompressedFile(mkfs::CompressedFileSpec {
@@ -745,9 +744,8 @@ fn our_compacted2b_writer_sha256_round_trip_1mib() {
             }),
         )]),
         12,
-    )
-    .unwrap();
-    let dev = common::MemDev::arc(img);
+    );
+    let dev = img.device();
     let fs = Filesystem::open(dev).expect("open compacted-2B image");
     let inode = fs.lookup_path("/big.bin").expect("lookup");
     let mut buf = vec![0u8; inode.size as usize];
@@ -861,7 +859,7 @@ fn our_compacted2b_image_compatible_with_kernel_oracle() {
         .collect();
 
     // Path A: our writer in compacted-2B mode -> our reader.
-    let our_img = mkfs::build_image(
+    let our_img = DiskImage::build(
         dir(vec![(
             "big.bin",
             mkfs::Node::CompressedFile(mkfs::CompressedFileSpec {
@@ -877,9 +875,8 @@ fn our_compacted2b_image_compatible_with_kernel_oracle() {
             }),
         )]),
         12,
-    )
-    .unwrap();
-    let dev_a = common::MemDev::arc(our_img.clone());
+    );
+    let dev_a = our_img.device();
     let fs_a = Filesystem::open(dev_a).expect("open our writer's compacted-2B image");
     let inode_a = fs_a.lookup_path("/big.bin").unwrap();
     assert_eq!(inode_a.size as usize, payload.len());
@@ -1260,8 +1257,10 @@ fn synthetic_legacy_big_pcluster_two_block_round_trip() {
         name_cursor += name.len();
     }
 
-    // Open + read back.
-    let dev = common::MemDev::arc(img);
+    // Open + read back. A hand-made toy of seven blocks, built in a
+    // buffer field by field and then written to a file like any image.
+    let img = DiskImage::from_bytes(&img);
+    let dev = img.device();
     let fs = Filesystem::open(dev).expect("open synthetic BIG_PCLUSTER image");
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
     assert_eq!(inode.size as usize, payload.len());
@@ -1284,7 +1283,7 @@ fn our_lzma_writer_sha256_round_trip_100kib() {
         .collect();
     let want_hash = sha256(&payload);
 
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "big.bin",
             mkfs::Node::CompressedFile(mkfs::CompressedFileSpec {
@@ -1300,9 +1299,8 @@ fn our_lzma_writer_sha256_round_trip_100kib() {
             }),
         )]),
         12,
-    )
-    .unwrap();
-    let dev = common::MemDev::arc(img);
+    );
+    let dev = img.device();
     let fs = Filesystem::open(dev).expect("open our LZMA image");
     let inode = fs.lookup_path("/big.bin").expect("lookup");
     let mut buf = vec![0u8; inode.size as usize];
@@ -1324,7 +1322,7 @@ fn our_deflate_writer_sha256_round_trip_100kib() {
         .collect();
     let want_hash = sha256(&payload);
 
-    let img = mkfs::build_image(
+    let img = DiskImage::build(
         dir(vec![(
             "big.bin",
             mkfs::Node::CompressedFile(mkfs::CompressedFileSpec {
@@ -1340,9 +1338,8 @@ fn our_deflate_writer_sha256_round_trip_100kib() {
             }),
         )]),
         12,
-    )
-    .unwrap();
-    let dev = common::MemDev::arc(img);
+    );
+    let dev = img.device();
     let fs = Filesystem::open(dev).expect("open our DEFLATE image");
     let inode = fs.lookup_path("/big.bin").expect("lookup");
     let mut buf = vec![0u8; inode.size as usize];
@@ -2024,9 +2021,11 @@ fn oracle_multidevice_round_trip() {
     // oracle suite already covers chunked images on the primary path
     // (`oracle_chunked`).
     let (primary_bytes, extra_bytes, expected) = build_synthetic_two_device();
-    let primary: Arc<dyn BlockRead> = Arc::new(MemDev::new(primary_bytes));
-    let extra: Arc<dyn BlockRead> = Arc::new(MemDev::new(extra_bytes));
-    let fs = Filesystem::open_with_devices(primary, vec![extra]).expect("open multi-device");
+    // Hand-made toys of 24 KiB and 4 KiB, each a file as any image is.
+    let primary = DiskImage::from_bytes(&primary_bytes);
+    let extra = DiskImage::from_bytes(&extra_bytes);
+    let fs = Filesystem::open_with_devices(primary.device(), vec![extra.device()])
+        .expect("open multi-device");
     let inode = fs.read_inode(0).expect("read inode 0");
     assert!(inode.is_regular_file());
     assert_eq!(inode.size as usize, expected.len());
