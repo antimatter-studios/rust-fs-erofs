@@ -21,6 +21,13 @@ set -euo pipefail
 [ "${FLTH_GUEST:-}" = 1 ] ||
     { echo "guest-suite.sh runs INSIDE the harness VM ('chore test:vm')." >&2; exit 1; }
 
+# ONE STREAM. Cargo writes each target's `Running` line to stderr and the
+# tests write to stdout. The harness carries the two back separately and does
+# not keep their order, so a header could land inside another target's tests,
+# or in the middle of one test's line, and scripts/test-outcomes.py then fails
+# a suite that passed. From here on both go down one pipe, in order.
+exec 2>&1
+
 # The sibling checkouts the guest needs, by directory name.
 SIBLINGS="rust-fs-core"
 
