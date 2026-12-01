@@ -1,7 +1,5 @@
 //! Recursive metadata versus GNU find on a mounted reference-made image.
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_erofs_test_support::{
     assert_image_unchanged, guest_kernel_read, mkfs_from_guest_tree, snapshot_image, ScratchDir,
 };

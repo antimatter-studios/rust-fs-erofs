@@ -1,8 +1,6 @@
 //! A compressed tail inlined in its inode, read by the real kernel (#266).
 
-mod common;
-
-use common::{dir, DiskImage};
+use crate::common::{dir, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs::superblock::EROFS_FEATURE_INCOMPAT_ZTAILPACKING;
 use fs_erofs_test_support::{guest_kernel_read, sha256_hex};

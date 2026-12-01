@@ -22,9 +22,7 @@
 //! on most machines the one check here that is not this crate marking
 //! its own homework never ran.
 
-mod common;
-
-use common::{
+use crate::common::{
     build_with_mkfs_erofs, dir, file, image_device, mixed_run_files, open_image_path, DiskImage,
 };
 use fs_core::BlockRead;

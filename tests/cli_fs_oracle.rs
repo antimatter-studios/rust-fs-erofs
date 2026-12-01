@@ -13,11 +13,8 @@
 //!
 //! Every tool call runs in the harness VM.
 
-mod cli_support;
-mod common;
-
-use cli_support::*;
-use common::{build_with_mkfs_erofs, dir, file, symlink};
+use crate::cli_support::*;
+use crate::common::{build_with_mkfs_erofs, dir, file, symlink};
 use fs_erofs_test_support::{copy_sparse_at, oracle, read_image_region, write_image_region};
 
 /// The source: every size boundary a 4 KiB block has, a MiB of noise, a

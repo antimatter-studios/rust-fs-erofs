@@ -8,9 +8,7 @@
 //! nowhere else — see `fs_erofs_test_support::kernel` for why a `sudo
 //! mount` from a test was never an answer.
 
-mod common;
-
-use common::{build_with_mkfs_erofs, dir, file, mixed_run_files, DiskImage};
+use crate::common::{build_with_mkfs_erofs, dir, file, mixed_run_files, DiskImage};
 use fs_erofs::mkfs;
 use fs_erofs_test_support::{fixture, guest_kernel_refusal, guest_kernel_report, sha256_hex};
 
@@ -214,7 +212,7 @@ fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
         assert!(
             !fs.is_null(),
             "mount {image}: {}",
-            common::capi_last_error()
+            crate::common::capi_last_error()
         );
         let mut buf: Vec<c_char> = vec![0x7F; 4096];
         let n = unsafe {
@@ -231,7 +229,7 @@ fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
             want.len() as i32,
             "erofs-{name}.img: fs_erofs_readlink returns the kernel's target length ({}): {}",
             want.len(),
-            common::capi_last_error()
+            crate::common::capi_last_error()
         );
         assert_eq!(
             buf[want.len()],
@@ -239,7 +237,7 @@ fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
             "erofs-{name}.img: the target is NUL-terminated"
         );
         assert_eq!(
-            String::from_utf8(common::cchar_field_to_bytes(&buf)).unwrap(),
+            String::from_utf8(crate::common::cchar_field_to_bytes(&buf)).unwrap(),
             want,
             "erofs-{name}.img: the C ABI and the kernel disagree on /link"
         );

@@ -9,9 +9,7 @@
 //! one that does not. `oracle_writer.rs` has `fsck.erofs` and the kernel
 //! read the same shapes.
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{BuildOptions, Compression, Node, NodeMeta, DEFAULT_SYMLINK_MODE};
 use fs_erofs::DataLayout;
 

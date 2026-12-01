@@ -7,13 +7,11 @@
 //! look (it accepts a superblock whose checksum does not match), the
 //! kernel's mount -- and the evidence must name the field at its offset.
 
-mod common;
-
 use fs_erofs_test_support::{
     fill_image_region, image_len, read_image_region, truncate_image, write_image_region,
 };
 
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{inspect_superblock, SuperblockEvidence};
 use fs_erofs_test_support::{guest_kernel_read_if_mounted, oracle};
 use std::collections::BTreeMap;

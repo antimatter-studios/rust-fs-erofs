@@ -1,9 +1,7 @@
 //! Names and every raw value versus getfattr on mounted reference images.
 //! Inline, shared and dictionary entries must all reach the CLI intact.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_core::FileDevice;
 use fs_erofs::{xattr::parse_inline_xattrs, Filesystem, Inode};
 use fs_erofs_test_support::{

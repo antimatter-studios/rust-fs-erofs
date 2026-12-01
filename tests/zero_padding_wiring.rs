@@ -17,8 +17,7 @@
 //! is recomputed after the bit is cleared, so the case stays valid once the
 //! checksum is verified (#52).
 
-mod common;
-use common::{dir, reseal_superblock, DiskImage};
+use crate::common::{dir, reseal_superblock, DiskImage};
 
 use fs_erofs::mkfs;
 use fs_erofs::superblock::EROFS_FEATURE_INCOMPAT_ZERO_PADDING;

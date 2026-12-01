@@ -4,10 +4,8 @@
 //! Called through the rlib for the reason documented in
 //! `tests/capi_basic.rs`.
 
-mod common;
-
-use common::errno::*;
-use common::{
+use crate::common::errno::*;
+use crate::common::{
     capi_fixture_image, capi_last_error, cchar_field_to_bytes, dir, file, temp_image, DiskImage,
 };
 use fs_erofs::capi::*;

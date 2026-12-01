@@ -8,9 +8,7 @@
 //! whole file. With one file's block address moved past the source, the
 //! kernel cannot read the file and its walk must be broken.
 
-mod common;
-
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, walk_data, DataWalk, ExtentSource, WalkEnd,
 };

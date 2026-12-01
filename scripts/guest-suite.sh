@@ -79,6 +79,13 @@ command -v cargo >/dev/null ||
 # different suite, so it takes its targets from the same place.
 echo "== in-guest suite: $(uname -srm), $(cargo --version)"
 started=$(date +%s)
-# shellcheck disable=SC2046  # the words are the target list
-scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all) "$@"
+selection="$(scripts/test-targets.sh all)"
+cargo_args=()
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    cargo_args+=("$1")
+    shift
+done
+if [ "$#" -gt 0 ]; then shift; fi
+# shellcheck disable=SC2086  # the selector emits one argument per line
+scripts/test.sh --locked --profile test-opt "${cargo_args[@]}" $selection "$@"
 echo "== in-guest suite: $(( $(date +%s) - started ))s"

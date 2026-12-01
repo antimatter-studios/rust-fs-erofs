@@ -15,8 +15,7 @@
 //! checksum recomputed so the case stays valid once the checksum is
 //! verified (#52).
 
-mod common;
-use common::{dir, file, reseal_superblock, DiskImage};
+use crate::common::{dir, file, reseal_superblock, DiskImage};
 
 use fs_erofs::Error;
 
@@ -24,7 +23,7 @@ const SB: u64 = 1024;
 const DIRBLKBITS_AT: u64 = SB + 0x5A;
 
 /// An image whose superblock names `value` as its directory block size,
-/// its checksum recomputed over the edit (`common::reseal_superblock`:
+/// its checksum recomputed over the edit (`crate::common::reseal_superblock`:
 /// CRC32C over the superblock to the end of its block, checksum field
 /// zeroed, no final XOR -- `Superblock::verify_checksum`).
 fn image_with_dirblkbits(value: u8) -> DiskImage {

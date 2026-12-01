@@ -8,11 +8,8 @@
 //! (tests/cli_fs_oracle.rs, tests/cli_fs_kernel.rs). No fixture, no VM:
 //! the unit tier.
 
-mod cli_support;
-mod common;
-
-use cli_support::*;
-use common::{dir, file, symlink, DiskImage};
+use crate::cli_support::*;
+use crate::common::{dir, file, symlink, DiskImage};
 use fs_erofs_test_support::{
     assert_file_bytes, assert_image_unchanged, copy_sparse_at, snapshot_image,
 };

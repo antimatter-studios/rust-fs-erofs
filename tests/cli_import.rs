@@ -2,10 +2,7 @@
 //! OS file offsets and blocking FIFOs expose accidental I/O independently
 //! of the filesystem parser. These tests need no fixture or external tool.
 
-mod cli_support;
-mod common;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_erofs_test_support::{
     assert_file_bytes, assert_image_unchanged, snapshot_image, ImageSnapshot,
 };
@@ -20,9 +17,9 @@ const REFUSAL: &str = "{\"error\": \"import: EROFS is read-only; build a new ima
 /// An image built into `root`, and a copy of it as built, on disk.
 fn image(root: &Path) -> (PathBuf, ImageSnapshot) {
     let target = root.join("target.erofs");
-    common::build_image_file(
+    crate::common::build_image_file(
         &target,
-        common::dir(vec![("existing", common::file(b"keep these bytes"))]),
+        crate::common::dir(vec![("existing", crate::common::file(b"keep these bytes"))]),
         12,
     );
     let before = snapshot_image(&target);

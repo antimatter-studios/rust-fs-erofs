@@ -16,8 +16,7 @@
 //! the case stays valid once the checksum is verified (#52). The second
 //! asks the real `mkfs.erofs`, in the fs-linux-test-harness VM.
 
-mod common;
-use common::{build_with_mkfs_erofs, dir, file, reseal_superblock, DiskImage};
+use crate::common::{build_with_mkfs_erofs, dir, file, reseal_superblock, DiskImage};
 
 use fs_erofs::{mkfs, Error};
 
@@ -33,7 +32,7 @@ fn tree() -> mkfs::Node<'static> {
 
 /// This crate's own image with `bits` ORed into `feature_incompat` and
 /// the superblock checksum recomputed if the image carries one
-/// (`common::reseal_superblock`: CRC32C over the superblock to the end of
+/// (`crate::common::reseal_superblock`: CRC32C over the superblock to the end of
 /// its block, checksum field zeroed, no final XOR --
 /// `Superblock::verify_checksum`).
 fn image_with_incompat(bits: u32) -> DiskImage {

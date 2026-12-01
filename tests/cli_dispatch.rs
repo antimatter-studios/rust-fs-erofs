@@ -5,9 +5,7 @@
 //!
 //! No fixture, no VM: the unit tier.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_erofs_test_support::{assert_image_unchanged, snapshot_image};
 use std::path::Path;
 

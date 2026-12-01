@@ -14,8 +14,7 @@
 //! establish that the CRC range and algorithm agree with the external
 //! implementation, rather than with this crate's own writer.
 
-mod common;
-use common::{build_with_mkfs_erofs, dir, file, run_mkfs_erofs, DiskImage};
+use crate::common::{build_with_mkfs_erofs, dir, file, run_mkfs_erofs, DiskImage};
 use fs_erofs_test_support::ScratchDir;
 
 use fs_core::BlockRead;

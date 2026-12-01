@@ -32,8 +32,6 @@
 //! crate writes for the kernel to honour beyond its own `mkfs` writer,
 //! which is not what this suite is about.
 
-mod common;
-
 use fs_erofs::acl::{self, AclEntry, AclTag};
 use fs_erofs::xattr::{ns, parse_inline_xattrs};
 use fs_erofs::{Filesystem, Inode};
@@ -253,7 +251,7 @@ fn acls_the_kernel_set_read_back_as_the_kernel_reads_them() {
     assert_eq!(many, 36, "many.txt: getfacl listed {many} entries, not 36");
 
     // The ACL walk reads each inode's inline xattrs from the file.
-    let fs = common::open_image_path(&image_path);
+    let fs = crate::common::open_image_path(&image_path);
     let root = fs.lookup_path("/").expect("root");
     let mut paths = Vec::new();
     walk(&fs, &root, "", &mut paths);

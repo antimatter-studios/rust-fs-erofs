@@ -12,9 +12,7 @@
 //! reads by extent, so it may keep that page's other bytes, and those
 //! must be the file's own.
 
-mod common;
-
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{
     inspect_inode, inspect_superblock, read_extent, walk_data, DataWalk, ExtentSource,
 };

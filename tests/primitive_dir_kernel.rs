@@ -7,11 +7,9 @@
 //! must be exactly the names the kernel still finds, with the inodes it
 //! finds them at.
 
-mod common;
-
 use fs_erofs_test_support::fill_image_region;
 
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device};
 use fs_erofs::primitives::{
     inspect_directory, inspect_inode, inspect_superblock, DirBlockEvidence, Geometry,
 };

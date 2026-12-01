@@ -20,9 +20,7 @@
 //! where a directory's block or a file's pcluster is. That is locating,
 //! not judging -- every verdict comes from the kernel.
 
-mod common;
-
-use common::{
+use crate::common::{
     build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files, open_image_path,
     DiskImage,
 };

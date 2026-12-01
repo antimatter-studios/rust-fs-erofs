@@ -6,9 +6,7 @@
 //! only a reader that is not this crate can say the two agree for the
 //! right reason. Every tool call runs in the harness VM.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_erofs_test_support::{assert_file_bytes, assert_fsck_clean, oracle};
 
 /// The value of `dump.erofs`'s `Filesystem <label>:` line.

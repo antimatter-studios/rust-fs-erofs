@@ -10,9 +10,7 @@
 //! data. `streaming_memory.rs` holds the bound on memory, in a binary of
 //! its own so no other test's allocations reach its counter.
 
-mod common;
-
-use common::{dir, file, DiskImage};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{self, BuildOptions, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
 use fs_erofs_test_support::{assert_file_bytes, ScratchDir};
 use std::io::{Cursor, Read};

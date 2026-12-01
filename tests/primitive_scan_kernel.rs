@@ -7,11 +7,9 @@
 //! A scan stopped part way and resumed from its report finds the same
 //! candidates as one that ran through.
 
-mod common;
-
 use fs_erofs_test_support::{fill_image_region, image_len};
 
-use common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
+use crate::common::{build_with_mkfs_erofs, damaged_copy, dir, file, file_device, mixed_run_files};
 use fs_erofs::primitives::{inspect_superblock, scan_inodes, Geometry};
 use fs_erofs_test_support::guest_kernel_read;
 use std::collections::BTreeMap;
