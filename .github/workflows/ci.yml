@@ -763,6 +763,18 @@ jobs:
           $prefix = Join-Path $PWD 'tmp\cli-windows'
           Expand-Archive -Path $env:ZIP -DestinationPath $prefix -Force
           Join-Path $prefix 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install jq for the CLI tests
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'erofs-cli-test-tools'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $jq = Join-Path $dir 'jq.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile $jq
+          $expected = '7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab'
+          if ((Get-FileHash -Algorithm SHA256 $jq).Hash.ToLowerInvariant() -ne $expected) { throw 'jq checksum mismatch' }
+          & $jq --version
+          if ($LASTEXITCODE -ne 0) { throw 'jq failed to start' }
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: test:cli, the tools from the zip
         id: tier
         env:

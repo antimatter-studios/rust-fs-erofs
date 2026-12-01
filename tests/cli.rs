@@ -368,3 +368,50 @@ fn the_tool_and_the_library_build_the_same_tree() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn mkfs_builds_an_image_larger_than_its_address_space_limit() {
+    use std::io::Write;
+
+    const LIMIT_KIB: u64 = 32 * 1024;
+    let work = tempfile::tempdir().unwrap();
+    let src = work.path().join("large.bin");
+    let img = work.path().join("large.erofs");
+    // Repeat across blocks, but keep adjacent blocks incompressible for LZ4.
+    let chunk = pattern(64 * 1024, 355);
+    let mut source = std::fs::File::create(&src).unwrap();
+    for _ in 0..(96 * 1024 * 1024 / chunk.len()) {
+        source.write_all(&chunk).unwrap();
+    }
+    let size = source.metadata().unwrap().len();
+    drop(source);
+
+    for flags in [&[][..], &["-zlz4"][..]] {
+        // Limit the actual CLI process, including the heap and any mappings.
+        let out = std::process::Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -v \"$1\" && shift && exec -a mkfs.erofs \"$@\"",
+                "mkfs-limit",
+            ])
+            .arg(LIMIT_KIB.to_string())
+            .arg(bin())
+            .arg("-q")
+            .args(flags)
+            .arg(&img)
+            .arg(&src)
+            .output()
+            .expect("run mkfs.erofs with a memory limit");
+        assert!(out.status.success(), "{flags:?}: {}", stderr(&out));
+        assert!(std::fs::metadata(&img).unwrap().len() > 2 * LIMIT_KIB * 1024);
+
+        let fs = open_image_path(&img);
+        let inode = fs.lookup_path("/large.bin").unwrap();
+        assert_eq!(inode.size, size);
+        let mut last = vec![0; chunk.len()];
+        fs.read_file(&inode, size - last.len() as u64, &mut last)
+            .unwrap();
+        assert_eq!(last, chunk);
+    }
+}

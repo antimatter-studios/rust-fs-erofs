@@ -21,14 +21,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use clap::{value_parser, Arg, ArgAction, ArgMatches, Command as Cmd};
 
 use fs_core::cli::{CliError, Json, Outcome, Tool};
 use fs_erofs::mkfs::{
-    build_image_with, BuildOptions, CompressedAlgo, CompressedFileSpec, Compression, Node,
-    NodeMeta, DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, DEFAULT_SYMLINK_MODE,
+    build_image_to, BuildOptions, Compression, Content, Node, NodeMeta, DEFAULT_DIR_MODE,
+    DEFAULT_FILE_MODE, DEFAULT_SYMLINK_MODE,
 };
 use fs_erofs::superblock::{
     is_valid_blkszbits, EROFS_SUPER_BLOCK_SIZE, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
@@ -245,27 +247,49 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         },
         ..BuildOptions::default()
     };
-    let image = build_image_with(root, blkszbits, options)
-        .map_err(|e| CliError::failed(format!("building the image: {e}")))?;
     let output_path = Path::new(output);
-    std::fs::write(output_path, &image)
-        .map_err(|e| CliError::failed(format!("writing {}: {e}", output_path.display())))?;
+    let output_dir = output_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let write_error = |e| CliError::failed(format!("writing {}: {e}", output_path.display()));
+    // Finish the build before replacing an existing output. It may also be
+    // one of the source files, and a failed source read must leave it intact.
+    let mut temp = tempfile::Builder::new();
+    temp.prefix(".mkfs-erofs-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut image = temp.tempfile_in(output_dir).map_err(write_error)?;
+    let len = build_image_to(root, blkszbits, options, image.as_file_mut())
+        .map_err(|e| CliError::failed(format!("building the image: {e}")))?;
 
-    // THE REPORT IS READ BACK, not restated: the superblock as written is
-    // what a reader will see, so it is what the report says.
-    let start = EROFS_SUPER_OFFSET as usize;
-    let sb = image
-        .get(start..start + EROFS_SUPER_BLOCK_SIZE)
-        .ok_or_else(|| CliError::failed("the built image is shorter than its superblock"))
-        .and_then(|bytes| {
-            Superblock::parse(bytes)
-                .map_err(|e| CliError::failed(format!("reading back the superblock: {e}")))
-        })?;
+    // Read the report from the superblock the writer put on disk.
+    let mut bytes = [0; EROFS_SUPER_BLOCK_SIZE];
+    let read_error = |e| CliError::failed(format!("reading back the superblock: {e}"));
+    let file = image.as_file_mut();
+    file.seek(SeekFrom::Start(EROFS_SUPER_OFFSET))
+        .map_err(read_error)?;
+    file.read_exact(&mut bytes).map_err(read_error)?;
+    let sb = Superblock::parse(&bytes)
+        .map_err(|e| CliError::failed(format!("reading back the superblock: {e}")))?;
+    if let Err(e) = image.persist_noclobber(output_path) {
+        if e.error.kind() != io::ErrorKind::AlreadyExists {
+            return Err(write_error(e.error));
+        }
+        // Write through an existing symlink or hard link as File::create did.
+        let mut image = e.file;
+        image.as_file_mut().rewind().map_err(write_error)?;
+        let mut output = File::create(output_path).map_err(write_error)?;
+        io::copy(image.as_file_mut(), &mut output).map_err(write_error)?;
+    }
     let block_size = sb.block_size();
     if !quiet {
         eprintln!(
             "wrote {} bytes to {} (block size {block_size}, {} blocks)",
-            image.len(),
+            len,
             output_path.display(),
             sb.blocks
         );
@@ -273,7 +297,7 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
 
     let report = Json::object([
         ("image", Json::from(output_path.display().to_string())),
-        ("bytes", Json::from(image.len() as u64)),
+        ("bytes", Json::from(len)),
         ("block_size", Json::from(block_size)),
         ("blocks", Json::from(sb.blocks)),
         ("inodes", Json::from(sb.inos)),
@@ -325,7 +349,7 @@ fn root_node(path: &Path, walk: &mut Walk) -> std::io::Result<Node<'static>> {
         .unwrap_or("file")
         .to_string();
     let mut entries = BTreeMap::new();
-    entries.insert(name, file_node(path, &meta, walk.compression)?);
+    entries.insert(name, file_node(path, &meta, walk.compression));
     walk.files += 1;
     walk.directories += 1;
     Ok(Node::Dir {
@@ -378,7 +402,7 @@ fn walk_dir(
         }
         let node = if m.is_file() {
             walk.files += 1;
-            Ok(file_node(&child, &m, walk.compression)?)
+            Ok(file_node(&child, &m, walk.compression))
         } else if m.file_type().is_symlink() {
             symlink_node(&child, &m)?.inspect(|_| walk.symlinks += 1)
         } else {
@@ -405,33 +429,22 @@ fn walk_dir(
     })
 }
 
-fn file_node(
-    path: &Path,
-    meta: &std::fs::Metadata,
-    compression: Option<Codec>,
-) -> std::io::Result<Node<'static>> {
-    let mode = mode_for(meta, DEFAULT_FILE_MODE);
-    let data = std::fs::read(path)?;
-    // An empty file has nothing to compress.
-    if compression == Some(Codec::Lz4) && !data.is_empty() {
-        return Ok(Node::CompressedFile(CompressedFileSpec {
-            mode,
-            data,
-            algo: CompressedAlgo::Lz4,
-            lclusterbits: 0,
-            meta: NodeMeta::default(),
-            xattrs: Vec::new(),
-            index_format: CompressedFileSpec::default_index_format(),
-            ztailpacking: false,
-            target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
-        }));
-    }
-    Ok(Node::File {
-        mode,
-        data,
+fn file_node(path: &Path, meta: &std::fs::Metadata, compression: Option<Codec>) -> Node<'static> {
+    let path = path.to_owned();
+    let content = Content::new(meta.len(), move || {
+        File::open(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    });
+    let content = if compression == Some(Codec::Lz4) {
+        content.with_legacy_lz4()
+    } else {
+        content
+    };
+    Node::StreamedFile {
+        mode: mode_for(meta, DEFAULT_FILE_MODE),
+        content,
         meta: NodeMeta::default(),
         xattrs: Vec::new(),
-    })
+    }
 }
 
 /// The symlink at `path`, its target as it is written, or why it is left out.

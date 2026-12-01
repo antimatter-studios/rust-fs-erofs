@@ -95,5 +95,11 @@ while IFS= read -r source; do
 done < <(find "$REPO/tests" -name '*.rs' -type f | sort)
 [ "$scanned" -gt 20 ] || fail "only $scanned test sources scanned"
 
+# mkfs must stream both its source files and its finished image.
+cli="src/cli/erofs/mkfs.rs"
+if grep -nE "$pattern|(^|[^[:alnum:]_])build_image(_with)?[[:space:]]*\(" "$REPO/$cli"; then
+    fail "$cli must use streamed source files and build_image_to"
+fi
+
 [ "$fails" -eq 0 ] || exit 1
 echo "PASS  no test holds a disk image in memory ($scanned sources)"
