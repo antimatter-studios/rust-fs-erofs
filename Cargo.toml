@@ -164,3 +164,7 @@ codegen-units = 16
 [profile.dev]
 opt-level = 1
 panic = "unwind"
+
+# TEMPORARY: replace with =0.5.2 when published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }

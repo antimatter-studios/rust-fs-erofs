@@ -273,7 +273,8 @@ vars:
   # v0.3.14 supplies the shared bounded single-file export transfer.
   # v0.3.15 supplies the shared tree transfer: TreeSource, TreeMetadata
   # and export_tree, with links and times preserved (#231).
-  FS_CORE_REF: v0.5.1
+  # TEMPORARY: rust-fs-core #548 until 0.5.2 is published.
+  FS_CORE_REF: b81193d2ea2691f18f01ddec697466332493d03f
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.3.0 is the release with `vm.sh session`, which the test runner runs
   # cargo through so a run ends its use of the VM however it ends; v0.2.0
