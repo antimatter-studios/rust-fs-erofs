@@ -1,5 +1,10 @@
 name: CI
 
+# RUNNERS COME FROM THE RUNNER GATE: each job's `<job>-gate` asks it which
+# runner to use. The gate's own runners refuse a pull request from a fork, so
+# a fork's gate jobs run on GitHub's runners, ask nothing, and give each job
+# the GitHub-hosted label of its class (tests/scripts/ci-fork-gates.sh).
+#
 # EVERY JOB RUNS CHORE TASKS, so a green local `chore test` is the same
 # evidence as a green run here (see the test contract at the top of
 # chores.yml):
@@ -127,12 +132,13 @@ env:
 
 jobs:
   changes-gate:
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   # Does this change need the full pipeline? rust-fs-core's
@@ -211,12 +217,13 @@ jobs:
 
   unit-gate:
     needs: changes
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   unit:
@@ -323,12 +330,13 @@ jobs:
   benchmark-gate:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   benchmark:
@@ -367,12 +375,13 @@ jobs:
   fixtures-gate:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64-kvm
 
   fixtures:
@@ -417,12 +426,13 @@ jobs:
 
   test-gate:
     needs: fixtures
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64-kvm
 
   test:
@@ -522,12 +532,13 @@ jobs:
 
   test-arm64-gate:
     needs: fixtures
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04-arm' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-arm64
 
   test-arm64:
@@ -600,12 +611,13 @@ jobs:
 
   suite-in-vm-gate:
     needs: fixtures
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64-kvm
 
   suite-in-vm:
@@ -669,12 +681,13 @@ jobs:
 
   cli-gate:
     needs: changes
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   cli:
@@ -753,12 +766,13 @@ jobs:
   cli-windows-x86_64-gate:
     needs: [changes]
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'windows-latest' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick windows-x64
 
   cli-windows-x86_64:
@@ -850,12 +864,13 @@ jobs:
   cli-windows-arm64-gate:
     needs: [changes]
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'windows-11-arm' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick windows-arm64
 
   cli-windows-arm64:
@@ -934,12 +949,13 @@ jobs:
 
   semver-gate:
     needs: changes
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   # ONE CHECK GATES A MERGE, AND IT STANDS FOR EVERY JOB (#123).
@@ -997,12 +1013,13 @@ jobs:
 
   below-gate:
     needs: changes
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   # A NEW TOP STOPS THE FULL RUN BELOW IT (owner-approved trial,
@@ -1040,12 +1057,13 @@ jobs:
   ci-ok-gate:
     needs: [changes-gate, changes, below-gate, below, unit-gate, unit, benchmark-gate, benchmark, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, semver-gate, semver]
     if: always()
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   ci-ok:
