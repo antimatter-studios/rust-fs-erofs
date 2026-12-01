@@ -1,0 +1,27 @@
+name: List test outcomes
+description: Write per-test outcomes from tier logs and optionally report disk usage.
+inputs:
+  tiers:
+    description: Space-separated names of the test tiers whose logs to read.
+    required: true
+  report-disk-usage:
+    description: Report the size of build outputs, test disks and temporary files.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TIERS: ${{ inputs.tiers }}
+        REPORT_DISK_USAGE: ${{ inputs.report-disk-usage }}
+      run: |
+        set -u
+        read -r -a tiers <<< "$TIERS"
+        status=0
+        for tier in "${tiers[@]}"; do
+          python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+        done
+        if [[ "$REPORT_DISK_USAGE" == true ]]; then
+          du -sh target target/*/deps test-disks tmp 2>/dev/null || true
+        fi
+        exit "$status"

@@ -294,6 +294,20 @@ jobs:
         # dependency did exactly that: main could not be packaged from #252
         # until #269, and every CI run was green.
         run: cargo package --no-verify
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/list-test-outcomes
+        with:
+          tiers: unit
+          report-disk-usage: 'true'
       - name: Keep the tier logs
         # A quiet tier writes its detail to tmp/logs/<tier>.log and prints a
         # verdict; without this the detail dies with the runner and the only
@@ -481,6 +495,23 @@ jobs:
         run: chore lint
       - name: chore test
         run: chore test
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # Not `suite`: it runs with `--quiet`, which prints a dot per test and
+      # no names (#244). Every test it runs is also run by name by one of the
+      # four tiers listed here, in the same or the debug profile.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/list-test-outcomes
+        with:
+          tiers: unit images oracle kernel
+          report-disk-usage: 'true'
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -545,6 +576,20 @@ jobs:
       # same bytes the x86_64 job's guest reads.
       - name: chore test:images
         run: chore test:images
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/list-test-outcomes
+        with:
+          tiers: unit images
+          report-disk-usage: 'true'
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -603,6 +648,17 @@ jobs:
       # either.
       - name: chore test:vm
         run: chore test:vm
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/list-test-outcomes
+        with:
+          tiers: vm
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
