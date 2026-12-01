@@ -16,6 +16,7 @@
 #             whole image as a `Vec`
 #   sink      `build_image_to` into a `Cursor` over a `Vec`
 #   memdev    the name `MemDev`, the in-memory device this suite used to share
+#   frombytes an image assembled whole before being written to a file
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,6 +31,7 @@ device_pattern='impl[^{;]*[^[:alnum:]_]Block(Read|Device|Write)[[:space:]]+for[[
 vec_pattern='(^|[^[:alnum:]_])build_image(_with)?[[:space:]]*\('
 sink_pattern='Cursor::new\((Vec::new\(\)|Vec::with_capacity)'
 memdev_pattern='(^|[^[:alnum:]_])MemDev([^[:alnum:]_]|$)'
+frombytes_pattern='DiskImage::from_bytes[[:space:]]*\('
 
 # THE SCAN SEES WHAT IT IS FOR, so a pattern that matches nothing cannot pass.
 sees() { printf '%s\n' "$2" | grep -qE "$1"; }
@@ -59,6 +61,8 @@ sees "$sink_pattern" 'Ok(Cursor::new(vec![1u8; actual]))' &&
     fail "the scan takes a file's content for an image sink"
 sees "$memdev_pattern" 'use common::{dir, MemDev};' ||
     fail "the scan does not recognise MemDev"
+sees "$frombytes_pattern" 'let image = DiskImage::from_bytes(&bytes);' ||
+    fail "the scan does not recognise an image written from a whole-image buffer"
 
 # path, shape: how many are allowed there, and why.
 allowed() {
@@ -68,12 +72,9 @@ allowed() {
         # A device over the image's FILE that alters its first answer, to
         # show the superblock returned is the one verified. It holds no image.
         "tests/superblock_checksum.rs device") echo 1 ;;
-        # The test that `build_image_with`, the public API returning an image
-        # as a Vec, is `build_image_to`'s image: a 20 KiB tree, on purpose.
-        "tests/streaming_writer.rs vec") echo 1 ;;
         # rust-fs-core 0.5.1's salvage kit takes the healthy image as a Vec;
         # its `SourceDriver`, which reads files, ships in 0.5.2.
-        "tests/layers_conformance.rs vec") echo 1 ;;
+        "tests/layers_conformance.rs vec"|"tests/layers_conformance.rs frombytes") echo 1 ;;
         *) echo 0 ;;
     esac
 }
@@ -82,7 +83,7 @@ scanned=0
 while IFS= read -r source; do
     scanned=$((scanned + 1))
     rel="${source#"$REPO/"}"
-    for shape in read device vec sink memdev; do
+    for shape in read device vec sink memdev frombytes; do
         pattern_name="${shape}_pattern"
         pattern="${!pattern_name}"
         count="$(grep -cE "$pattern" "$source" || true)"
@@ -97,7 +98,7 @@ done < <(find "$REPO/tests" -name '*.rs' -type f | sort)
 
 # mkfs must stream both its source files and its finished image.
 cli="src/cli/erofs/mkfs.rs"
-if grep -nE "$pattern|(^|[^[:alnum:]_])build_image(_with)?[[:space:]]*\(" "$REPO/$cli"; then
+if grep -nE "$read_pattern|(^|[^[:alnum:]_])build_image(_with)?[[:space:]]*\(" "$REPO/$cli"; then
     fail "$cli must use streamed source files and build_image_to"
 fi
 

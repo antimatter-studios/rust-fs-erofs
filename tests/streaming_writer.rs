@@ -12,8 +12,8 @@
 
 use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{self, BuildOptions, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
-use fs_erofs_test_support::{assert_file_bytes, ScratchDir};
-use std::io::{Cursor, Read};
+use fs_erofs_test_support::{assert_images_equal, image_len, ScratchDir};
+use std::io::{BufWriter, Cursor, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -128,7 +128,7 @@ fn content_shorter_or_longer_than_its_size_is_refused() {
 }
 
 #[test]
-fn build_image_to_writes_what_build_image_with_returns() {
+fn build_image_to_writes_the_same_bytes_through_a_buffered_sink() {
     let tree = || {
         dir(vec![
             ("a", file(&pattern(9000, 1))),
@@ -148,13 +148,15 @@ fn build_image_to_writes_what_build_image_with_returns() {
     let mut sink = std::fs::File::create(&path).unwrap();
     let len = mkfs::build_image_to(tree(), 12, options(), &mut sink).unwrap();
     drop(sink);
-    // THE ONE IMAGE IN MEMORY IN THIS SUITE, ON PURPOSE: `build_image_with`
-    // is the public API that returns an image as a `Vec`, and this is the
-    // test that it is `build_image_to`'s image. A tree of two small files,
-    // about 20 KiB.
-    let img = mkfs::build_image_with(tree(), 12, options()).unwrap();
-    assert_eq!(len, img.len() as u64);
-    assert_file_bytes(&path, &img, "build_image_to and build_image_with");
+    assert_eq!(len, image_len(&path));
+    let buffered = scratch.join("buffered.img");
+    let mut sink = BufWriter::with_capacity(257, std::fs::File::create(&buffered).unwrap());
+    assert_eq!(
+        mkfs::build_image_to(tree(), 12, options(), &mut sink).unwrap(),
+        len
+    );
+    sink.flush().unwrap();
+    assert_images_equal(&path, &buffered, "file and buffered file sinks");
 }
 
 /// The layout that lets one pass write the file data: data first, from

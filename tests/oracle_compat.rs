@@ -1150,53 +1150,54 @@ fn synthetic_legacy_big_pcluster_two_block_round_trip() {
     //   block 2..2+blocks: compressed pcluster bytes
     //   block 2+blocks: dirent block
     let total_blocks = 2 + blocks as usize + 1;
-    let mut img = vec![0u8; BS * total_blocks];
+    let img = DiskImage::zeros((BS * total_blocks) as u64);
 
     // SB. Field offsets per `Superblock::parse`. We only need `magic`,
     // `blkszbits`, `root_nid`, `blocks`, `meta_blkaddr` to keep the
     // reader happy; everything else may be zero.
-    let sb_off = 1024usize;
-    img[sb_off..sb_off + 4].copy_from_slice(&EROFS_SUPER_MAGIC_V1.to_le_bytes());
-    img[sb_off + 0x0C] = 12; // blkszbits = 12 -> 4 KiB
-    img[sb_off + 0x0E..sb_off + 0x10].copy_from_slice(&0u16.to_le_bytes()); // root_nid
-    img[sb_off + 0x24..sb_off + 0x28].copy_from_slice(&(total_blocks as u32).to_le_bytes());
-    img[sb_off + 0x28..sb_off + 0x2C].copy_from_slice(&1u32.to_le_bytes()); // meta_blkaddr
+    let mut sb = [0u8; 128];
+    sb[..4].copy_from_slice(&EROFS_SUPER_MAGIC_V1.to_le_bytes());
+    sb[0x0C] = 12; // blkszbits = 12 -> 4 KiB
+    sb[0x0E..0x10].copy_from_slice(&0u16.to_le_bytes()); // root_nid
+    sb[0x24..0x28].copy_from_slice(&(total_blocks as u32).to_le_bytes());
+    sb[0x28..0x2C].copy_from_slice(&1u32.to_le_bytes()); // meta_blkaddr
 
     // Root dir inode at block 1 NID 0 (size 32). FlatPlain dir with
     // dirent block at block (2 + blocks).
-    let root_off = BS;
+    img.write(1024, &sb);
+    let mut metadata = [0u8; BS];
     let dir_blk = 2u32 + blocks;
     // Compact 32-byte inode, layout=FlatPlain, mode=040000|0755=0x41ed.
     // Format = (FlatPlain<<1) | (xattrs<<3); FlatPlain = 0.
     let raw_format: u16 = 0;
-    img[root_off..root_off + 2].copy_from_slice(&raw_format.to_le_bytes());
-    img[root_off + 2..root_off + 4].copy_from_slice(&0u16.to_le_bytes()); // xattr_icount
-    img[root_off + 4..root_off + 6].copy_from_slice(&0x41edu16.to_le_bytes());
-    img[root_off + 6..root_off + 8].copy_from_slice(&1u16.to_le_bytes()); // nlink
-    img[root_off + 8..root_off + 12].copy_from_slice(&(BS as u32).to_le_bytes());
-    img[root_off + 16..root_off + 20].copy_from_slice(&dir_blk.to_le_bytes());
+    metadata[..2].copy_from_slice(&raw_format.to_le_bytes());
+    metadata[2..4].copy_from_slice(&0u16.to_le_bytes()); // xattr_icount
+    metadata[4..6].copy_from_slice(&0x41edu16.to_le_bytes());
+    metadata[6..8].copy_from_slice(&1u16.to_le_bytes()); // nlink
+    metadata[8..12].copy_from_slice(&(BS as u32).to_le_bytes());
+    metadata[16..20].copy_from_slice(&dir_blk.to_le_bytes());
 
     // big.bin inode at block 1 NID 1 (offset BS+32). Layout =
     // CompressionLegacy = 1; format = (1<<1) | (xattrs<<3) = 0x0002.
-    let file_off = BS + 32;
+    let file_off = 32;
     let big_layout: u16 = 1 << 1; // CompressionLegacy
-    img[file_off..file_off + 2].copy_from_slice(&big_layout.to_le_bytes());
-    img[file_off + 4..file_off + 6].copy_from_slice(&0x81a4u16.to_le_bytes()); // mode
-    img[file_off + 6..file_off + 8].copy_from_slice(&1u16.to_le_bytes()); // nlink
-    img[file_off + 8..file_off + 12].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    metadata[file_off..file_off + 2].copy_from_slice(&big_layout.to_le_bytes());
+    metadata[file_off + 4..file_off + 6].copy_from_slice(&0x81a4u16.to_le_bytes()); // mode
+    metadata[file_off + 6..file_off + 8].copy_from_slice(&1u16.to_le_bytes()); // nlink
+    metadata[file_off + 8..file_off + 12].copy_from_slice(&(payload.len() as u32).to_le_bytes());
     // raw_blkaddr (i_u for compressed inodes carries `compressed_blocks`).
-    img[file_off + 16..file_off + 20].copy_from_slice(&blocks.to_le_bytes());
+    metadata[file_off + 16..file_off + 20].copy_from_slice(&blocks.to_le_bytes());
 
     // ZMap header at file_off + 32 (= body_end for compact 32-byte
     // inode with zero xattrs).
     let zmap_off = file_off + 32;
     // h_advise = BIG_PCLUSTER_1.
-    img[zmap_off + 4..zmap_off + 6].copy_from_slice(&2u16.to_le_bytes());
+    metadata[zmap_off + 4..zmap_off + 6].copy_from_slice(&2u16.to_le_bytes());
     // byte 6 = h_algorithmtype (low4 = HEAD1 algo): DEFLATE = 2.
-    img[zmap_off + 6] = 2;
+    metadata[zmap_off + 6] = 2;
     // byte 7 = h_clusterbits (low4 = lclusterbits): 0 -> lcluster_size
     // = 1 << blkszbits = 4096.
-    img[zmap_off + 7] = 0;
+    metadata[zmap_off + 7] = 0;
 
     // Legacy index entries: 8-byte struct header + 8-byte reserved gap,
     // then per-lcluster 8-byte entries (one per lcluster). Layout:
@@ -1206,28 +1207,27 @@ fn synthetic_legacy_big_pcluster_two_block_round_trip() {
     //   lc 3: NONHEAD delta[0]=3.
     let idx_off = zmap_off + 16;
     let head_off = idx_off;
-    img[head_off..head_off + 2].copy_from_slice(&1u16.to_le_bytes()); // advise=HEAD1
-    img[head_off + 2..head_off + 4].copy_from_slice(&0u16.to_le_bytes()); // clusterofs
-    img[head_off + 4..head_off + 8].copy_from_slice(&2u32.to_le_bytes()); // blkaddr=2
+    metadata[head_off..head_off + 2].copy_from_slice(&1u16.to_le_bytes()); // advise=HEAD1
+    metadata[head_off + 2..head_off + 4].copy_from_slice(&0u16.to_le_bytes()); // clusterofs
+    metadata[head_off + 4..head_off + 8].copy_from_slice(&2u32.to_le_bytes()); // blkaddr=2
     let nh1_off = idx_off + 8;
-    img[nh1_off..nh1_off + 2].copy_from_slice(&2u16.to_le_bytes()); // advise=NONHEAD
-    img[nh1_off + 2..nh1_off + 4].copy_from_slice(&0u16.to_le_bytes()); // clusterofs
-                                                                        // delta[0] (low 16): CBLKCNT marker | blocks. delta[1] (high 16):
-                                                                        // 3 (forward distance to next HEAD; no next HEAD here, so any
-                                                                        // value would do — we pick 3 to mirror what mkfs.erofs emits).
+    metadata[nh1_off..nh1_off + 2].copy_from_slice(&2u16.to_le_bytes()); // advise=NONHEAD
+    metadata[nh1_off + 2..nh1_off + 4].copy_from_slice(&0u16.to_le_bytes()); // clusterofs
+                                                                             // The low half is CBLKCNT | blocks. Use 3 as the forward distance,
+                                                                             // matching mkfs.erofs even though there is no next HEAD.
     let cblkcnt_lo: u32 = 0x0800u32 | blocks;
     let u_raw_nh1: u32 = cblkcnt_lo | (3u32 << 16);
-    img[nh1_off + 4..nh1_off + 8].copy_from_slice(&u_raw_nh1.to_le_bytes());
+    metadata[nh1_off + 4..nh1_off + 8].copy_from_slice(&u_raw_nh1.to_le_bytes());
     let nh2_off = idx_off + 16;
-    img[nh2_off..nh2_off + 2].copy_from_slice(&2u16.to_le_bytes()); // NONHEAD
-    img[nh2_off + 4..nh2_off + 8].copy_from_slice(&(2u32 | (2u32 << 16)).to_le_bytes());
+    metadata[nh2_off..nh2_off + 2].copy_from_slice(&2u16.to_le_bytes()); // NONHEAD
+    metadata[nh2_off + 4..nh2_off + 8].copy_from_slice(&(2u32 | (2u32 << 16)).to_le_bytes());
     let nh3_off = idx_off + 24;
-    img[nh3_off..nh3_off + 2].copy_from_slice(&2u16.to_le_bytes()); // NONHEAD
-    img[nh3_off + 4..nh3_off + 8].copy_from_slice(&(3u32 | (1u32 << 16)).to_le_bytes());
+    metadata[nh3_off..nh3_off + 2].copy_from_slice(&2u16.to_le_bytes()); // NONHEAD
+    metadata[nh3_off + 4..nh3_off + 8].copy_from_slice(&(3u32 | (1u32 << 16)).to_le_bytes());
 
     // Compressed payload at block 2.
-    let payload_off = 2 * BS;
-    img[payload_off..payload_off + compressed.len()].copy_from_slice(&compressed);
+    img.write(BS as u64, &metadata);
+    img.write((2 * BS) as u64, &compressed);
 
     // Dirent block at block dir_blk: ".", "..", "big.bin".
     let dirblk_off = dir_blk as usize * BS;
@@ -1241,7 +1241,7 @@ fn synthetic_legacy_big_pcluster_two_block_round_trip() {
         out[off + 10] = ftype;
         out[off + 11] = 0;
     }
-    let dir_slice = &mut img[dirblk_off..dirblk_off + BS];
+    let mut dir_block = [0u8; BS];
     let names: &[(u64, u8, &[u8])] = &[
         (0, 4, b"."),       // root nid=0, type=DIR
         (0, 4, b".."),      //
@@ -1250,14 +1250,13 @@ fn synthetic_legacy_big_pcluster_two_block_round_trip() {
     let header_bytes = 12 * names.len();
     let mut name_cursor = header_bytes;
     for (i, (nid, ftype, name)) in names.iter().enumerate() {
-        put_dirent(dir_slice, i, *nid, name_cursor as u16, *ftype);
-        dir_slice[name_cursor..name_cursor + name.len()].copy_from_slice(name);
+        put_dirent(&mut dir_block, i, *nid, name_cursor as u16, *ftype);
+        dir_block[name_cursor..name_cursor + name.len()].copy_from_slice(name);
         name_cursor += name.len();
     }
 
-    // Open + read back. A hand-made toy of seven blocks, built in a
-    // buffer field by field and then written to a file like any image.
-    let img = DiskImage::from_bytes(&img);
+    img.write(dirblk_off as u64, &dir_block);
+
     let dev = img.device();
     let fs = Filesystem::open(dev).expect("open synthetic BIG_PCLUSTER image");
     let inode = fs.lookup_path("/big.bin").expect("lookup big.bin");
@@ -1944,11 +1943,11 @@ fn oracle_all_fragments_ztailpacking_refuses_rather_than_misreads() {
 ///   chunk 0's bytes ('A's at block 4).
 /// - Extra holds chunk 1's bytes ('B's at block 0).
 ///
-/// Returns (primary_bytes, extra_bytes, expected_file_contents).
-fn build_synthetic_two_device() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+/// Returns the two device files and the expected contents of their file.
+fn build_synthetic_two_device() -> (DiskImage, DiskImage, Vec<u8>) {
     use fs_erofs::superblock::EROFS_SUPER_OFFSET;
     const BS: usize = 4096;
-    let mut primary = vec![0u8; BS * 6];
+    let primary = DiskImage::zeros((BS * 6) as u64);
 
     // Superblock: magic, blkszbits=12, root_nid=0 (we won't traverse
     // via root since the inode is at a known NID), meta_blkaddr=1,
@@ -1961,13 +1960,13 @@ fn build_synthetic_two_device() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     sb[0x28..0x2C].copy_from_slice(&1u32.to_le_bytes()); // meta_blkaddr
     sb[0x56..0x58].copy_from_slice(&1u16.to_le_bytes()); // extra_devices
     sb[0x58..0x5A].copy_from_slice(&16u16.to_le_bytes()); // devt_slotoff
-    primary[EROFS_SUPER_OFFSET as usize..EROFS_SUPER_OFFSET as usize + sb.len()]
-        .copy_from_slice(&sb);
+    primary.write(EROFS_SUPER_OFFSET, &sb);
 
     // Device-table slot 0 at byte 2048: tag "blob1", blocks=1.
-    let slot_off = 16 * 128;
-    primary[slot_off..slot_off + 5].copy_from_slice(b"blob1");
-    primary[slot_off + 64..slot_off + 68].copy_from_slice(&1u32.to_le_bytes());
+    let mut slot = [0u8; 128];
+    slot[..5].copy_from_slice(b"blob1");
+    slot[64..68].copy_from_slice(&1u32.to_le_bytes());
+    primary.write(16 * 128, &slot);
 
     // Indexed-form chunked inode at NID 0 (byte 4096):
     //   - format: layout = ChunkBased (4) at bits 1..=3; flags = INDEXES (0x20) at bits 4..=15
@@ -1977,31 +1976,30 @@ fn build_synthetic_two_device() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let layout = 4u16 << 1; // ChunkBased
     let flags_in_iformat = 0x20u16 << 4; // INDEXES bit at flags position
     let raw_format = layout | flags_in_iformat;
-    let inode_off = BS;
-    primary[inode_off..inode_off + 2].copy_from_slice(&raw_format.to_le_bytes());
-    primary[inode_off + 0x04..inode_off + 0x06].copy_from_slice(&0x81A4u16.to_le_bytes()); // mode
-    primary[inode_off + 0x06..inode_off + 0x08].copy_from_slice(&1u16.to_le_bytes()); // nlink
-    primary[inode_off + 0x08..inode_off + 0x0C].copy_from_slice(&((BS * 2) as u32).to_le_bytes()); // size
-    primary[inode_off + 0x10..inode_off + 0x12].copy_from_slice(&0x20u16.to_le_bytes()); // i_u: chunk-format word
+    let mut inode = [0u8; 48];
+    inode[..2].copy_from_slice(&raw_format.to_le_bytes());
+    inode[0x04..0x06].copy_from_slice(&0x81A4u16.to_le_bytes()); // mode
+    inode[0x06..0x08].copy_from_slice(&1u16.to_le_bytes()); // nlink
+    inode[0x08..0x0C].copy_from_slice(&((BS * 2) as u32).to_le_bytes()); // size
+    inode[0x10..0x12].copy_from_slice(&0x20u16.to_le_bytes()); // i_u: chunk-format word
 
     // Chunkmap immediately after the inode body. Two 8-byte indexed entries.
-    let map_off = inode_off + 32;
+    let map_off = 32;
     // Entry 0: device_id=0, blkaddr=4 (chunk 0 on primary).
-    primary[map_off..map_off + 2].copy_from_slice(&0u16.to_le_bytes()); // advise
-    primary[map_off + 2..map_off + 4].copy_from_slice(&0u16.to_le_bytes()); // device_id
-    primary[map_off + 4..map_off + 8].copy_from_slice(&4u32.to_le_bytes()); // blkaddr
-                                                                            // Entry 1: device_id=1, blkaddr=0 (chunk 1 on extra).
-    primary[map_off + 8..map_off + 10].copy_from_slice(&0u16.to_le_bytes());
-    primary[map_off + 10..map_off + 12].copy_from_slice(&1u16.to_le_bytes());
-    primary[map_off + 12..map_off + 16].copy_from_slice(&0u32.to_le_bytes());
+    inode[map_off..map_off + 2].copy_from_slice(&0u16.to_le_bytes()); // advise
+    inode[map_off + 2..map_off + 4].copy_from_slice(&0u16.to_le_bytes()); // device_id
+    inode[map_off + 4..map_off + 8].copy_from_slice(&4u32.to_le_bytes()); // blkaddr
+                                                                          // Entry 1: device_id=1, blkaddr=0 (chunk 1 on extra).
+    inode[map_off + 8..map_off + 10].copy_from_slice(&0u16.to_le_bytes());
+    inode[map_off + 10..map_off + 12].copy_from_slice(&1u16.to_le_bytes());
+    inode[map_off + 12..map_off + 16].copy_from_slice(&0u32.to_le_bytes());
 
-    // Chunk 0 data on the primary at block 4.
-    for b in &mut primary[4 * BS..5 * BS] {
-        *b = b'A';
-    }
+    primary.write(BS as u64, &inode);
 
-    // Extra device: 1 block of 'B'.
-    let extra = vec![b'B'; BS];
+    // Data blocks live on separate devices.
+    primary.write((4 * BS) as u64, &[b'A'; BS]);
+    let extra = DiskImage::zeros(BS as u64);
+    extra.write(0, &[b'B'; BS]);
 
     // Expected file contents: 4 KiB 'A' followed by 4 KiB 'B'.
     let mut expected = vec![b'A'; BS];
@@ -2018,10 +2016,7 @@ fn oracle_multidevice_round_trip() {
     // end-to-end on a hand-built two-device image. The single-device
     // oracle suite already covers chunked images on the primary path
     // (`oracle_chunked`).
-    let (primary_bytes, extra_bytes, expected) = build_synthetic_two_device();
-    // Hand-made toys of 24 KiB and 4 KiB, each a file as any image is.
-    let primary = DiskImage::from_bytes(&primary_bytes);
-    let extra = DiskImage::from_bytes(&extra_bytes);
+    let (primary, extra, expected) = build_synthetic_two_device();
     let fs = Filesystem::open_with_devices(primary.device(), vec![extra.device()])
         .expect("open multi-device");
     let inode = fs.read_inode(0).expect("read inode 0");

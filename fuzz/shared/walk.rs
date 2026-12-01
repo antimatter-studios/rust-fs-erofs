@@ -16,33 +16,7 @@
 // Fully qualified below rather than imported: this file is `include!`d
 // into modules that already import `Arc` and friends, and a duplicate
 // `use` is a hard error.
-use fs_core::{BlockRead, Result as BlockResult};
-
-/// An image held in memory, presented as a device.
-pub struct Bytes(pub Vec<u8>);
-
-impl BlockRead for Bytes {
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> BlockResult<()> {
-        let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(buf.len());
-        if end > self.0.len() {
-            // What a real device answers for a read that runs off the
-            // end, so a crafted image cannot be told apart from a short
-            // one by which error it provokes.
-            return Err(fs_core::Error::ShortRead {
-                offset,
-                want: buf.len(),
-                got: self.0.len().saturating_sub(start),
-            });
-        }
-        buf.copy_from_slice(&self.0[start..end]);
-        Ok(())
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.0.len() as u64
-    }
-}
+use fs_core::BlockRead;
 
 /// How many directory entries one walk will visit.
 ///
@@ -63,8 +37,7 @@ pub const READ_BUDGET: usize = 65_536;
 /// memory. This is also the only way `zmap`, `chunked` and the xattr
 /// readers get fuzzed at all -- none of them takes a byte slice, so
 /// none can be a target on its own.
-pub fn walk(image: &[u8]) {
-    let dev: std::sync::Arc<dyn BlockRead> = std::sync::Arc::new(Bytes(image.to_vec()));
+pub fn walk_device(dev: std::sync::Arc<dyn BlockRead>) {
     let Ok(fs) = fs_erofs::Filesystem::open(dev) else {
         return;
     };
