@@ -138,4 +138,16 @@ else
     ok "a block with no target to name it is refused"
 fi
 
+# The harness guest returns stdout and stderr as two streams, and nothing keeps
+# their order on the way back: a `Running` line (stderr) can land even in the
+# middle of a test's line (stdout), which no parser of the log can undo. So the
+# guest suite sends both down one pipe before it runs the tests.
+merged=$(grep -n -m1 '^exec 2>&1$' "$REPO/scripts/guest-suite.sh" | cut -d: -f1)
+ran=$(grep -n -m1 '^scripts/test\.sh ' "$REPO/scripts/guest-suite.sh" | cut -d: -f1)
+if [ -n "$merged" ] && [ -n "$ran" ] && [ "$merged" -lt "$ran" ]; then
+    ok "the guest suite sends cargo's headers and the tests down one stream"
+else
+    fail "the guest suite sends cargo's headers and the tests down one stream"
+fi
+
 [ "$fails" -eq 0 ] && echo "test-outcomes: all $passed checks passed"
