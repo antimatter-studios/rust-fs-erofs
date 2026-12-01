@@ -4,8 +4,9 @@
 
 use fs_erofs_test_support::{
     assert_image_unchanged, assert_images_equal, copy_sparse_at, fill_image_region,
-    first_difference, image_len, read_image_region, read_small_file, sha256_file, snapshot_image,
-    truncate_image, write_image_region, ScratchDir, SMALL_FILE,
+    first_difference, image_len, read_image_region, read_small_file, read_tool_stderr,
+    read_tool_stdout, sha256_file, snapshot_image, truncate_image, write_image_region, ScratchDir,
+    SMALL_FILE, STDERR_END, STDOUT_LIMIT,
 };
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -130,4 +131,62 @@ fn a_fill_past_the_end_is_refused() {
     let path = dir.join("image.img");
     std::fs::write(&path, [0u8; 16]).unwrap();
     fill_image_region(&path, 8, 9, 0xFF);
+}
+
+/// A tool's captured stream of `len` bytes, each its offset's low byte, with
+/// a marker at each end.
+fn captured(dir: &ScratchDir, len: u64) -> std::path::PathBuf {
+    let path = dir.join("stream");
+    let mut file = std::fs::File::create(&path).expect("create the capture");
+    let mut at = 0;
+    while at < len {
+        let n = (len - at).min(4096) as usize;
+        let chunk: Vec<u8> = (0..n).map(|i| (at + i as u64) as u8).collect();
+        file.write_all(&chunk).expect("write the capture");
+        at += n as u64;
+    }
+    path
+}
+
+#[test]
+fn a_short_stream_is_handed_over_whole_and_its_file_removed() {
+    let dir = ScratchDir::new("capture-short");
+    let path = captured(&dir, 2 * STDERR_END);
+    let got = read_tool_stderr(&path);
+    assert_eq!(got.len() as u64, 2 * STDERR_END);
+    assert!(!path.exists());
+    let path = captured(&dir, 10_000);
+    assert_eq!(read_tool_stdout(&path).len(), 10_000);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_long_stderr_is_cut_to_its_ends_and_kept_on_disk() {
+    let dir = ScratchDir::new("capture-stderr");
+    let len = 40 * STDERR_END + 7;
+    let path = captured(&dir, len);
+    let got = read_tool_stderr(&path);
+    let end = STDERR_END as usize;
+    assert!(got.len() < 2 * end + 512, "{} bytes held", got.len());
+    assert!(got[..end].iter().enumerate().all(|(i, &b)| b == i as u8));
+    let tail = &got[got.len() - end..];
+    assert!(tail
+        .iter()
+        .enumerate()
+        .all(|(i, &b)| b == (len - STDERR_END + i as u64) as u8));
+    let middle = String::from_utf8_lossy(&got[end..got.len() - end]);
+    assert!(
+        middle.contains(&format!("{} bytes left out", len - 2 * STDERR_END)),
+        "{middle}"
+    );
+    assert!(path.exists());
+}
+
+#[test]
+fn a_stdout_past_the_limit_is_refused_and_kept_on_disk() {
+    let dir = ScratchDir::new("capture-stdout");
+    let path = captured(&dir, STDOUT_LIMIT + 1);
+    let refused = std::panic::catch_unwind(|| read_tool_stdout(&path));
+    assert!(refused.is_err(), "a stdout past the limit was handed over");
+    assert!(path.exists());
 }
