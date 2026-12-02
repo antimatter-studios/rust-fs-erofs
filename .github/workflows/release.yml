@@ -47,6 +47,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
 
@@ -213,7 +214,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
-          toolchain: stable
+          toolchain: 1.95.0
 
       # A version already on crates.io cannot be published again, and a
       # re-tag — or a release published by hand — would otherwise fail

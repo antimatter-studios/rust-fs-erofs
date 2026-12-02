@@ -775,7 +775,7 @@ tasks:
     cmds:
       - |
         set -eu
-        ../rust-fs-core/scripts/tier.sh test:scripts scripts 50 2300 -- bash -c '
+        ../rust-fs-core/scripts/tier.sh test:scripts scripts 58 2700 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
