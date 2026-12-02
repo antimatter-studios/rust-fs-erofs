@@ -984,6 +984,14 @@ fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, wor
     assert_steps_unconditional(job, name, workflow);
 }
 
+/// A step of the `fixtures` job that is left out when fixtures built before from the same
+/// recipe are whole. tests/scripts/fixtures-reuse.sh holds what that takes. No other
+/// condition, and no other job.
+fn builds_fixtures_not_saved(step: &Yaml, job: &str) -> bool {
+    job == "fixtures"
+        && field(step, "if").and_then(Yaml::as_str) == Some("steps.whole.outputs.good != 'true'")
+}
+
 fn assert_steps_unconditional(job: &Yaml, name: &str, workflow: &str) {
     for (at, step) in steps_of(job, name).iter().enumerate() {
         let keys = keys_of(step);
@@ -1002,7 +1010,7 @@ fn assert_steps_unconditional(job: &Yaml, name: &str, workflow: &str) {
         // `continue-on-error:` is still refused everywhere: on a `uses:`
         // step it says an upload that failed does not matter, which is a
         // different claim and not one this workflow makes.
-        let commands = !run_of(step).is_empty();
+        let commands = !run_of(step).is_empty() && !builds_fixtures_not_saved(step, name);
         let offending: Vec<&str> = keys
             .iter()
             .map(String::as_str)
@@ -2813,12 +2821,39 @@ jobs:
     /// blanket ban made the quiet suite's logs unkeepable on exactly
     /// the runs that need them.
     fn check_job(steps: &str) {
+        check_job_named("test", steps);
+    }
+
+    fn check_job_named(name: &str, steps: &str) {
         let text = format!(
-            "on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+            "on:\n  pull_request:\njobs:\n  {name}:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
         );
         let document = super::load_document(&text, std::path::Path::new("synthetic.yml"));
-        let job = super::job(&document, "test", std::path::Path::new("synthetic.yml"));
-        super::assert_unconditional(job, "test", "ci.yml");
+        let job = super::job(&document, name, std::path::Path::new("synthetic.yml"));
+        super::assert_unconditional(job, name, "ci.yml");
+    }
+
+    /// Fixtures saved from the same recipe and found whole are not built again. Only the
+    /// `fixtures` job may leave a command out, and only on that answer.
+    #[test]
+    fn the_fixtures_job_may_leave_out_the_build_of_whole_fixtures() {
+        let build = "      - run: chore fixtures\n        if: steps.whole.outputs.good != 'true'\n";
+        check_job_named("fixtures", build);
+        for (job, steps) in [
+            ("test", build.to_string()),
+            ("fixtures", build.replace("!= 'true'", "== 'true'")),
+            (
+                "fixtures",
+                build.replace("steps.whole.outputs.good != 'true'", "always()"),
+            ),
+            (
+                "fixtures",
+                build.to_string() + "        continue-on-error: true\n",
+            ),
+        ] {
+            let checked = std::panic::catch_unwind(|| check_job_named(job, &steps));
+            assert!(checked.is_err(), "{job}: {steps}");
+        }
     }
 
     #[test]
