@@ -396,9 +396,19 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         }
         "ls" => ls(&open(target, offset)?, path_arg(sub)),
         "stat" => stat(&open(target, offset)?, path_arg(sub)),
-        "read" => read(&open(target, offset)?, path_arg(sub), sub.get_one("output")),
+        "read" => {
+            if let Some(file) = sub.get_one::<OsString>("output") {
+                refuse_image_as_destination(target, std::path::Path::new(file))?;
+            }
+            read(&open(target, offset)?, path_arg(sub), sub.get_one("output"))
+        }
         "export" => {
             let request = transfer::ExportRequest::from_matches(sub)?;
+            // Checked before anything is staged: core's `--replace` renames over a
+            // destination and is not told the image.
+            if let transfer::Output::File(dest) = &request.output {
+                refuse_image_as_destination(target, dest)?;
+            }
             let tree = transfer::TreeOptions::from_matches(sub)?;
             let fs = open(target, offset)?;
             if tree.recursive {
@@ -418,7 +428,12 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
                 export(&fs, &request, transfer::ExportOptions::from_matches(sub)?)
             }
         }
-        "xattr" => xattr(&open(target, offset)?, path_arg(sub), sub),
+        "xattr" => {
+            if let Some(file) = sub.get_one::<OsString>("output") {
+                refuse_image_as_destination(target, std::path::Path::new(file))?;
+            }
+            xattr(&open(target, offset)?, path_arg(sub), sub)
+        }
         "get" | "info" => get(
             &open(target, offset)?,
             sub.get_one::<String>("key").map(String::as_str),
@@ -854,11 +869,7 @@ fn read(fs: &Filesystem, path: &[u8], output: Option<&OsString>) -> Result<Outco
         None => copy(&mut std::io::stdout().lock())?,
         Some(file) => {
             let dest = std::path::Path::new(file);
-            let mut partial = dest.as_os_str().to_owned();
-            partial.push(".partial");
-            let partial = std::path::PathBuf::from(partial);
-            let mut f = std::fs::File::create(&partial)
-                .map_err(|e| CliError::failed(format!("create {}: {e}", partial.display())))?;
+            let (mut f, partial) = create_staging(dest)?;
             if let Err(e) = copy(&mut f) {
                 drop(f);
                 let _ = std::fs::remove_file(&partial);
@@ -869,6 +880,68 @@ fn read(fs: &Filesystem, path: &[u8], output: Option<&OsString>) -> Result<Outco
         }
     }
     Ok(Outcome::done())
+}
+
+/// Refuse a destination that is the image being read, however it is spelled or
+/// linked to: a command that copies out of an image must never write over it.
+/// Called before anything is created or truncated. Status 1. One wording across
+/// the crates (lane-state/output-over-source.md).
+fn refuse_image_as_destination(
+    image: &std::ffi::OsStr,
+    dest: &std::path::Path,
+) -> Result<(), CliError> {
+    let (Ok(source), Ok(target)) = (std::fs::metadata(image), std::fs::metadata(dest)) else {
+        // The image failing to open, or a destination not there yet, is reported where
+        // it is used; a file that does not exist cannot be the image.
+        return Ok(());
+    };
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        source.dev() == target.dev() && source.ino() == target.ino()
+    };
+    #[cfg(not(unix))]
+    let same = {
+        let _ = (&source, &target);
+        matches!(
+            (std::fs::canonicalize(image), std::fs::canonicalize(dest)),
+            (Ok(a), Ok(b)) if a == b
+        )
+    };
+    if same {
+        return Err(CliError::failed(format!(
+            "{}: the destination and the image {} identify the same file; give another destination",
+            dest.display(),
+            std::path::Path::new(image).display()
+        )));
+    }
+    Ok(())
+}
+
+/// Create `DEST.partial` for the bytes of an `-o`, exclusively: a name that is
+/// already there, a file, a symlink or a hard link to anything, is left as it is
+/// and the command stops, so the staging file can never be one that empties
+/// another file.
+fn create_staging(dest: &std::path::Path) -> Result<(std::fs::File, std::path::PathBuf), CliError> {
+    let mut partial = dest.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = std::path::PathBuf::from(partial);
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+    {
+        Ok(file) => Ok((file, partial)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(CliError::failed(format!(
+            "{}: already exists, so it is not overwritten; remove it if it is a leftover, \
+             and run again",
+            partial.display()
+        ))),
+        Err(e) => Err(CliError::failed(format!(
+            "create {}: {e}",
+            partial.display()
+        ))),
+    }
 }
 
 /// EROFS provides exact positioned reads; core owns copying and publication.
@@ -1085,10 +1158,11 @@ fn xattr(fs: &Filesystem, path: &[u8], sub: &ArgMatches) -> Result<Outcome, CliE
             }
             Some(file) => {
                 let dest = std::path::Path::new(file);
-                let mut partial = file.clone();
-                partial.push(".partial");
-                let result =
-                    std::fs::write(&partial, &value).and_then(|()| std::fs::rename(&partial, dest));
+                let (mut f, partial) = create_staging(dest)?;
+                let result = f
+                    .write_all(&value)
+                    .and_then(|()| std::fs::rename(&partial, dest));
+                drop(f);
                 if let Err(e) = result {
                     let _ = std::fs::remove_file(&partial);
                     return Err(CliError::failed(format!("write {}: {e}", dest.display())));
