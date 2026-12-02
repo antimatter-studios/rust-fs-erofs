@@ -8,6 +8,7 @@
 use crate::cli_support::*;
 use crate::common::{dir, DiskImage};
 use fs_erofs::mkfs;
+use fs_erofs_test_support::{assert_image_unchanged, read_small_file, snapshot_image};
 use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -73,7 +74,7 @@ fn a_destination_that_is_the_image_is_refused() {
             .join(".")
             .join("v.img");
         let ino = fs::metadata(&s.image).unwrap().ino();
-        let before = fs::read(&s.image).unwrap();
+        let before = snapshot_image(&s.image);
         for dest in [&s.image, &sym, &hard, &respelled] {
             for replace in [false, true] {
                 let what = format!("{verb} (replace {replace}) to {}", dest.display());
@@ -85,7 +86,7 @@ fn a_destination_that_is_the_image_is_refused() {
                     stderr(&out)
                 );
                 assert_eq!(fs::metadata(&s.image).unwrap().ino(), ino, "{what}");
-                assert_eq!(fs::read(&s.image).unwrap(), before, "{what}: image changed");
+                assert_image_unchanged(&s.image, &before, "{what}: image changed");
             }
         }
         assert!(fs::symlink_metadata(&sym).unwrap().is_symlink(), "{verb}");
@@ -106,7 +107,7 @@ fn a_staging_name_that_is_taken_is_left_alone() {
                 "dangling symlink" => symlink(&gone, &partial).unwrap(),
                 _ => fs::write(&partial, b"another command's").unwrap(),
             }
-            let before = fs::read(&s.image).unwrap();
+            let before = snapshot_image(&s.image);
             let out = s.run(verb, &s.dir.join("out"), false);
             let what = format!("{verb} with a {kind} in the way");
             assert_eq!(out.status.code(), Some(1), "{what}: {}", stderr(&out));
@@ -119,9 +120,9 @@ fn a_staging_name_that_is_taken_is_left_alone() {
             assert!(!gone.exists(), "{what}: written through the link");
             assert!(fs::symlink_metadata(&partial).is_ok(), "{what}: removed");
             if kind == "other file" {
-                assert_eq!(fs::read(&partial).unwrap(), b"another command's", "{what}");
+                assert_eq!(read_small_file(&partial), b"another command's", "{what}");
             }
-            assert_eq!(fs::read(&s.image).unwrap(), before, "{what}: image changed");
+            assert_image_unchanged(&s.image, &before, "{what}: image changed");
         }
     }
 }
@@ -139,12 +140,12 @@ fn export_does_not_stage_through_a_dot_partial_beside_the_destination() {
             "hard link" => fs::hard_link(&s.image, &partial).unwrap(),
             _ => symlink(&gone, &partial).unwrap(),
         }
-        let before = fs::read(&s.image).unwrap();
+        let before = snapshot_image(&s.image);
         let out = s.run("export", &s.dir.join("out"), false);
         assert!(out.status.success(), "{kind}: {}", stderr(&out));
-        assert_eq!(fs::read(s.dir.join("out")).unwrap(), CONTENT, "{kind}");
+        assert_eq!(read_small_file(s.dir.join("out")), CONTENT, "{kind}");
         assert!(!gone.exists(), "{kind}: written through the link");
-        assert_eq!(fs::read(&s.image).unwrap(), before, "{kind}: image changed");
+        assert_image_unchanged(&s.image, &before, "{kind}: image changed");
         assert!(fs::symlink_metadata(&partial).is_ok(), "{kind}: removed");
     }
 }
@@ -158,7 +159,7 @@ fn another_destination_is_still_written_and_replaced() {
         let out = s.run(verb, &dest, true);
         assert!(out.status.success(), "{verb}: {}", stderr(&out));
         let want: &[u8] = if verb == "xattr" { b"value" } else { CONTENT };
-        assert_eq!(fs::read(&dest).unwrap(), want, "{verb}");
+        assert_eq!(read_small_file(&dest), want, "{verb}");
         assert!(!s.dir.join(format!("out-{verb}.partial")).exists());
     }
 }
@@ -186,7 +187,7 @@ fn a_single_file_export_takes_no_lock_and_probes_nothing() {
             stderr(&out)
         );
     }
-    assert_eq!(fs::read(s.dir.join("out")).unwrap(), CONTENT);
+    assert_eq!(read_small_file(s.dir.join("out")), CONTENT);
 }
 
 /// A staged `DEST.partial` is removed when the rename into DEST fails (DEST is a
