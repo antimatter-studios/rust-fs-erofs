@@ -397,14 +397,30 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         "ls" => ls(&open(target, offset)?, path_arg(sub)),
         "stat" => stat(&open(target, offset)?, path_arg(sub)),
         "read" => {
+            let image = ImageGuard::hold(target);
             if let Some(file) = sub.get_one::<OsString>("output") {
-                refuse_image_as_destination(target, std::path::Path::new(file))?;
+                image.refuse(std::path::Path::new(file))?;
             }
-            read(&open(target, offset)?, path_arg(sub), sub.get_one("output"))
+            read(
+                &open(target, offset)?,
+                &image,
+                path_arg(sub),
+                sub.get_one("output"),
+            )
         }
         "export" => {
             let request = transfer::ExportRequest::from_matches(sub)?;
             let tree = transfer::TreeOptions::from_matches(sub)?;
+            // A single file is checked here, before anything is staged, and not by
+            // naming the image to core: that makes core lock the image and probe the
+            // host's mounts first, and a failure of either would stop an export of a
+            // readable image, stdout included. (A tree export names it already.)
+            let image = ImageGuard::hold(target);
+            if !tree.recursive {
+                if let transfer::Output::File(dest) = &request.output {
+                    image.refuse(dest)?;
+                }
+            }
             let fs = open(target, offset)?;
             if tree.recursive {
                 fs.set_pcluster_cache_capacity(0);
@@ -420,19 +436,15 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
                     transfer::TimeOptions::from_matches(sub)?,
                 )
             } else {
-                export(
-                    &fs,
-                    std::path::Path::new(target),
-                    &request,
-                    transfer::ExportOptions::from_matches(sub)?,
-                )
+                export(&fs, &request, transfer::ExportOptions::from_matches(sub)?)
             }
         }
         "xattr" => {
+            let image = ImageGuard::hold(target);
             if let Some(file) = sub.get_one::<OsString>("output") {
-                refuse_image_as_destination(target, std::path::Path::new(file))?;
+                image.refuse(std::path::Path::new(file))?;
             }
-            xattr(&open(target, offset)?, path_arg(sub), sub)
+            xattr(&open(target, offset)?, &image, path_arg(sub), sub)
         }
         "get" | "info" => get(
             &open(target, offset)?,
@@ -822,7 +834,12 @@ fn stat(fs: &Filesystem, path: &[u8]) -> Result<Outcome, CliError> {
 /// directory, a symlink, a device) is refused before a byte is written.
 /// `-o FILE` writes `FILE.partial` and renames it, so FILE is never left
 /// half written.
-fn read(fs: &Filesystem, path: &[u8], output: Option<&OsString>) -> Result<Outcome, CliError> {
+fn read(
+    fs: &Filesystem,
+    image: &ImageGuard,
+    path: &[u8],
+    output: Option<&OsString>,
+) -> Result<Outcome, CliError> {
     let inode = fs
         .lookup_path_bytes(path)
         .map_err(|e| erofs_error(path, e))?;
@@ -875,23 +892,82 @@ fn read(fs: &Filesystem, path: &[u8], output: Option<&OsString>) -> Result<Outco
                 let _ = std::fs::remove_file(&partial);
                 return Err(e);
             }
-            std::fs::rename(&partial, dest)
-                .map_err(|e| CliError::failed(format!("rename to {}: {e}", dest.display())))?;
+            // Once more, just before the name is taken: the check at the start was
+            // a while ago. A staged file never outlives a refusal or a failed rename.
+            let renamed = image.refuse(dest).and_then(|()| {
+                std::fs::rename(&partial, dest)
+                    .map_err(|e| CliError::failed(format!("rename to {}: {e}", dest.display())))
+            });
+            if let Err(e) = renamed {
+                let _ = std::fs::remove_file(&partial);
+                return Err(e);
+            }
         }
     }
     Ok(Outcome::done())
 }
 
-/// Refuse a destination that is the image being read, however it is spelled or
-/// linked to: core's own refusal, so every driver says the same thing and exits 1
-/// (`image IMAGE and local path DEST identify the same file or device`). Called
-/// before anything is created or truncated, for `-o`; an export reaches the same
-/// check in core through `FileSource::image_path`.
-fn refuse_image_as_destination(
-    image: &std::ffi::OsStr,
-    dest: &std::path::Path,
-) -> Result<(), CliError> {
-    transfer::refuse_image_alias(std::path::Path::new(image), dest)
+/// The image, held open from before the driver opens it, so that what a destination
+/// is compared with is the identity of an open handle (device and inode), not a path
+/// that can be swapped for a link afterwards. A destination that is the image, under
+/// its own name, through a symlink or hard link, or by another spelling, is refused
+/// with core's wording and exit 1, before anything is created or truncated, and
+/// again just before a staged file is renamed into place.
+///
+/// NOT COVERED: the image path itself being swapped between this open and the
+/// driver's own open of it, a destination swapped in the instant between the second
+/// check and the rename, and another process changing the image or the directory
+/// while this one runs.
+struct ImageGuard {
+    shown: std::path::PathBuf,
+    held: Option<(std::fs::File, std::fs::Metadata)>,
+}
+
+impl ImageGuard {
+    /// Open the image read-only and keep it. An image that cannot be opened is
+    /// reported by the driver's own open, so nothing is refused here.
+    fn hold(image: &OsString) -> ImageGuard {
+        let shown = std::path::PathBuf::from(image);
+        let held = std::fs::File::open(&shown)
+            .and_then(|file| file.metadata().map(|meta| (file, meta)))
+            .ok();
+        ImageGuard { shown, held }
+    }
+
+    fn refuse(&self, dest: &std::path::Path) -> Result<(), CliError> {
+        let Some((_, image)) = &self.held else {
+            return Ok(());
+        };
+        let Ok(local) = std::fs::metadata(dest) else {
+            // Not there yet: a file that does not exist cannot be the image.
+            return Ok(());
+        };
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::{FileTypeExt, MetadataExt};
+            let device_kind = (image.file_type().is_block_device()
+                && local.file_type().is_block_device())
+                || (image.file_type().is_char_device() && local.file_type().is_char_device());
+            (image.dev() == local.dev() && image.ino() == local.ino())
+                || (device_kind && image.rdev() == local.rdev())
+        };
+        #[cfg(not(unix))]
+        let same = {
+            let _ = (image, &local);
+            matches!(
+                (std::fs::canonicalize(&self.shown), std::fs::canonicalize(dest)),
+                (Ok(a), Ok(b)) if a == b
+            )
+        };
+        if same {
+            return Err(CliError::failed(format!(
+                "image {} and local path {} identify the same file or device",
+                self.shown.display(),
+                dest.display()
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// Create `DEST.partial` for the bytes of an `-o`, exclusively: a name that is
@@ -923,17 +999,11 @@ fn create_staging(dest: &std::path::Path) -> Result<(std::fs::File, std::path::P
 /// EROFS provides exact positioned reads; core owns copying and publication.
 struct ExportSource<'a> {
     fs: &'a Filesystem,
-    /// The image file being read: core refuses a destination that is it.
-    image: &'a std::path::Path,
     inode: Inode,
     path: &'a [u8],
 }
 
 impl transfer::FileSource for ExportSource<'_> {
-    fn image_path(&self) -> Option<&std::path::Path> {
-        Some(self.image)
-    }
-
     fn size(&self) -> u64 {
         self.inode.size
     }
@@ -948,7 +1018,6 @@ impl transfer::FileSource for ExportSource<'_> {
 
 fn export(
     fs: &Filesystem,
-    image: &std::path::Path,
     request: &transfer::ExportRequest,
     options: transfer::ExportOptions,
 ) -> Result<Outcome, CliError> {
@@ -965,16 +1034,7 @@ fn export(
     // Export reads once in order: retaining decompressed clusters would
     // keep earlier chunks alive after core has moved past them.
     fs.set_pcluster_cache_capacity(0);
-    transfer::export_with_options(
-        request,
-        &mut ExportSource {
-            fs,
-            image,
-            inode,
-            path,
-        },
-        options,
-    )
+    transfer::export_with_options(request, &mut ExportSource { fs, inode, path }, options)
 }
 
 /// The path in the image of a `path` the shared traversal made by joining
@@ -1124,7 +1184,12 @@ impl transfer::TreeSource for TreeExport<'_> {
     }
 }
 
-fn xattr(fs: &Filesystem, path: &[u8], sub: &ArgMatches) -> Result<Outcome, CliError> {
+fn xattr(
+    fs: &Filesystem,
+    image: &ImageGuard,
+    path: &[u8],
+    sub: &ArgMatches,
+) -> Result<Outcome, CliError> {
     let inode = fs
         .lookup_path_bytes(path)
         .map_err(|e| erofs_error(path, e))?;
@@ -1151,13 +1216,18 @@ fn xattr(fs: &Filesystem, path: &[u8], sub: &ArgMatches) -> Result<Outcome, CliE
             Some(file) => {
                 let dest = std::path::Path::new(file);
                 let (mut f, partial) = create_staging(dest)?;
-                let result = f
-                    .write_all(&value)
-                    .and_then(|()| std::fs::rename(&partial, dest));
+                let result = f.write_all(&value);
                 drop(f);
+                let result = match result {
+                    Ok(()) => image.refuse(dest).and_then(|()| {
+                        std::fs::rename(&partial, dest)
+                            .map_err(|e| CliError::failed(format!("write {}: {e}", dest.display())))
+                    }),
+                    Err(e) => Err(CliError::failed(format!("write {}: {e}", dest.display()))),
+                };
                 if let Err(e) = result {
                     let _ = std::fs::remove_file(&partial);
-                    return Err(CliError::failed(format!("write {}: {e}", dest.display())));
+                    return Err(e);
                 }
             }
         }

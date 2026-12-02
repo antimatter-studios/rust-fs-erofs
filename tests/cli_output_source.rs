@@ -162,3 +162,47 @@ fn another_destination_is_still_written_and_replaced() {
         assert!(!s.dir.join(format!("out-{verb}.partial")).exists());
     }
 }
+
+/// Naming the image to core (`FileSource::image_path`) makes core probe the host's
+/// mounts and take a shared lock on it before the first read, even for stdout, and
+/// a probe or lock error stops the export of an image that reads fine. A single-file
+/// export checks its destination itself and takes neither, so an image held by a
+/// writer exports with nothing said about it.
+#[test]
+fn a_single_file_export_takes_no_lock_and_probes_nothing() {
+    let s = Source::new("out-nolock");
+    let held = fs::File::open(&s.image).unwrap();
+    held.lock().expect("hold the image as a writer would");
+    for dest in ["-", s.dir.join("out").to_str().unwrap()] {
+        let out = tool("fs.erofs")
+            .arg(&s.image)
+            .args(["export", "/f", dest])
+            .output()
+            .expect("run fs.erofs");
+        assert!(out.status.success(), "{dest}: {}", stderr(&out));
+        assert!(
+            !stderr(&out).contains("held by another writer"),
+            "{dest}: core locked the image: {}",
+            stderr(&out)
+        );
+    }
+    assert_eq!(fs::read(s.dir.join("out")).unwrap(), CONTENT);
+}
+
+/// A staged `DEST.partial` is removed when the rename into DEST fails (DEST is a
+/// directory), for `-o` of a file and of an attribute.
+#[test]
+fn a_failed_rename_leaves_no_staging_file() {
+    for verb in ["read", "xattr"] {
+        let s = Source::new(&format!("out-rename-{verb}"));
+        let dest = s.dir.join("out");
+        fs::create_dir(&dest).unwrap();
+        let out = s.run(verb, &dest, false);
+        assert_eq!(out.status.code(), Some(1), "{verb}: {}", stderr(&out));
+        assert!(
+            !s.dir.join("out.partial").exists(),
+            "{verb}: out.partial was left behind"
+        );
+        assert!(dest.is_dir(), "{verb}: the directory was replaced");
+    }
+}
