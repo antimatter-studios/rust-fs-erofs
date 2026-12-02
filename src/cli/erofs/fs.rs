@@ -404,11 +404,6 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         }
         "export" => {
             let request = transfer::ExportRequest::from_matches(sub)?;
-            // Checked before anything is staged: core's `--replace` renames over a
-            // destination and is not told the image.
-            if let transfer::Output::File(dest) = &request.output {
-                refuse_image_as_destination(target, dest)?;
-            }
             let tree = transfer::TreeOptions::from_matches(sub)?;
             let fs = open(target, offset)?;
             if tree.recursive {
@@ -425,7 +420,12 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
                     transfer::TimeOptions::from_matches(sub)?,
                 )
             } else {
-                export(&fs, &request, transfer::ExportOptions::from_matches(sub)?)
+                export(
+                    &fs,
+                    std::path::Path::new(target),
+                    &request,
+                    transfer::ExportOptions::from_matches(sub)?,
+                )
             }
         }
         "xattr" => {
@@ -883,39 +883,15 @@ fn read(fs: &Filesystem, path: &[u8], output: Option<&OsString>) -> Result<Outco
 }
 
 /// Refuse a destination that is the image being read, however it is spelled or
-/// linked to: a command that copies out of an image must never write over it.
-/// Called before anything is created or truncated. Status 1. One wording across
-/// the crates (lane-state/output-over-source.md).
+/// linked to: core's own refusal, so every driver says the same thing and exits 1
+/// (`image IMAGE and local path DEST identify the same file or device`). Called
+/// before anything is created or truncated, for `-o`; an export reaches the same
+/// check in core through `FileSource::image_path`.
 fn refuse_image_as_destination(
     image: &std::ffi::OsStr,
     dest: &std::path::Path,
 ) -> Result<(), CliError> {
-    let (Ok(source), Ok(target)) = (std::fs::metadata(image), std::fs::metadata(dest)) else {
-        // The image failing to open, or a destination not there yet, is reported where
-        // it is used; a file that does not exist cannot be the image.
-        return Ok(());
-    };
-    #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        source.dev() == target.dev() && source.ino() == target.ino()
-    };
-    #[cfg(not(unix))]
-    let same = {
-        let _ = (&source, &target);
-        matches!(
-            (std::fs::canonicalize(image), std::fs::canonicalize(dest)),
-            (Ok(a), Ok(b)) if a == b
-        )
-    };
-    if same {
-        return Err(CliError::failed(format!(
-            "{}: the destination and the image {} identify the same file; give another destination",
-            dest.display(),
-            std::path::Path::new(image).display()
-        )));
-    }
-    Ok(())
+    transfer::refuse_image_alias(std::path::Path::new(image), dest)
 }
 
 /// Create `DEST.partial` for the bytes of an `-o`, exclusively: a name that is
@@ -947,11 +923,17 @@ fn create_staging(dest: &std::path::Path) -> Result<(std::fs::File, std::path::P
 /// EROFS provides exact positioned reads; core owns copying and publication.
 struct ExportSource<'a> {
     fs: &'a Filesystem,
+    /// The image file being read: core refuses a destination that is it.
+    image: &'a std::path::Path,
     inode: Inode,
     path: &'a [u8],
 }
 
 impl transfer::FileSource for ExportSource<'_> {
+    fn image_path(&self) -> Option<&std::path::Path> {
+        Some(self.image)
+    }
+
     fn size(&self) -> u64 {
         self.inode.size
     }
@@ -966,6 +948,7 @@ impl transfer::FileSource for ExportSource<'_> {
 
 fn export(
     fs: &Filesystem,
+    image: &std::path::Path,
     request: &transfer::ExportRequest,
     options: transfer::ExportOptions,
 ) -> Result<Outcome, CliError> {
@@ -982,7 +965,16 @@ fn export(
     // Export reads once in order: retaining decompressed clusters would
     // keep earlier chunks alive after core has moved past them.
     fs.set_pcluster_cache_capacity(0);
-    transfer::export_with_options(request, &mut ExportSource { fs, inode, path }, options)
+    transfer::export_with_options(
+        request,
+        &mut ExportSource {
+            fs,
+            image,
+            inode,
+            path,
+        },
+        options,
+    )
 }
 
 /// The path in the image of a `path` the shared traversal made by joining
