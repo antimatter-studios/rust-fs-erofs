@@ -31,14 +31,16 @@
 //! take a byte slice, so a mutation of a superblock is a mutation of a
 //! real superblock rather than of noise.
 
-use fs_erofs_test_support::read_small_file;
-use std::io::Write;
+use fs_core::FileDevice;
+use fs_erofs_test_support::{assert_images_equal, copy_sparse_at, read_small_file, ScratchDir};
+use std::fs::OpenOptions;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-// The in-memory device and the bounded walk, shared verbatim with the
+// The bounded device walk, shared verbatim with the
 // explorer. See fuzz/shared/walk.rs for why it is included rather than
 // depended on.
 include!("../fuzz/shared/walk.rs");
@@ -64,7 +66,8 @@ const DEADLINE: Duration = Duration::from_secs(180);
 struct Target {
     corpus: &'static str,
     name: &'static str,
-    run: fn(&[u8]),
+    // The full-image target opens a FileDevice instead of parsing a slice.
+    run: Option<fn(&[u8])>,
 }
 
 fn targets() -> Vec<Target> {
@@ -72,40 +75,40 @@ fn targets() -> Vec<Target> {
         Target {
             corpus: "image",
             name: "image",
-            run: walk,
+            run: None,
         },
         Target {
             corpus: "superblock",
             name: "superblock",
-            run: |b| {
+            run: Some(|b| {
                 let _ = fs_erofs::Superblock::parse(b);
-            },
+            }),
         },
         Target {
             corpus: "inode",
             name: "inode",
-            run: |b| {
+            run: Some(|b| {
                 let _ = fs_erofs::Inode::parse(1, b);
-            },
+            }),
         },
         Target {
             corpus: "dir_block",
             name: "dir_block",
-            run: |b| {
+            run: Some(|b| {
                 let _ = fs_erofs::dir::iter_block(b);
                 let _ = fs_erofs::dir::visit_block(b, |_, _, _| {});
-            },
+            }),
         },
         Target {
             corpus: "inline_xattrs",
             name: "inline_xattrs",
-            run: |b| {
+            run: Some(|b| {
                 if let Ok((_, entries)) = fs_erofs::parse_inline_xattrs(b) {
                     for entry in &entries {
                         let _ = fs_erofs::resolve_full_name(entry.name_index, &entry.name);
                     }
                 }
-            },
+            }),
         },
     ]
 }
@@ -116,9 +119,9 @@ fn corpus_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus")
 }
 
-fn seeds(corpus: &str) -> Vec<(String, Vec<u8>)> {
+fn seeds(corpus: &str) -> Vec<PathBuf> {
     let dir = corpus_root().join(corpus);
-    let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+    let mut out: Vec<_> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| {
             panic!(
                 "reading the corpus directory {}: {e}\n\
@@ -128,19 +131,9 @@ fn seeds(corpus: &str) -> Vec<(String, Vec<u8>)> {
                 dir.display()
             )
         })
-        .map(|entry| {
-            let path = entry.expect("corpus directory entry").path();
-            // A committed seed, small by construction.
-            let bytes = read_small_file(&path);
-            let name = path
-                .file_name()
-                .expect("seed file name")
-                .to_string_lossy()
-                .into_owned();
-            (name, bytes)
-        })
+        .map(|entry| entry.expect("corpus directory entry").path())
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort();
     out
 }
 
@@ -170,6 +163,62 @@ impl Rng {
     }
 }
 
+fn read_at<const N: usize>(source: &mut (impl Read + Seek), offset: usize) -> [u8; N] {
+    let mut bytes = [0; N];
+    source.seek(SeekFrom::Start(offset as u64)).unwrap();
+    source.read_exact(&mut bytes).unwrap();
+    bytes
+}
+
+fn write_at(target: &mut (impl Write + Seek), offset: usize, bytes: &[u8]) {
+    target.seek(SeekFrom::Start(offset as u64)).unwrap();
+    target.write_all(bytes).unwrap();
+}
+
+/// The bytes one case overwrote. Each write changes at most sixteen bytes.
+struct Undo {
+    offset: usize,
+    bytes: [u8; 16],
+    len: usize,
+}
+
+/// A reusable seed, with only the changed bytes stored for the next rollback.
+struct Seed<T> {
+    contents: T,
+    size: usize,
+    undo: Vec<Undo>,
+}
+
+impl<T: Read + Write + Seek> Seed<T> {
+    fn new(contents: T, size: usize) -> Self {
+        Self {
+            contents,
+            size,
+            undo: Vec::new(),
+        }
+    }
+
+    fn write(&mut self, offset: usize, bytes: &[u8]) {
+        let mut original = [0; 16];
+        let len = bytes.len();
+        self.contents.seek(SeekFrom::Start(offset as u64)).unwrap();
+        self.contents.read_exact(&mut original[..len]).unwrap();
+        self.undo.push(Undo {
+            offset,
+            bytes: original,
+            len,
+        });
+        write_at(&mut self.contents, offset, bytes);
+    }
+
+    fn reset(&mut self) {
+        // A case may change the same byte twice. Restore in reverse order.
+        while let Some(undo) = self.undo.pop() {
+            write_at(&mut self.contents, undo.offset, &undo.bytes[..undo.len]);
+        }
+    }
+}
+
 /// One mutation of a real structure or a real image, preserving length.
 ///
 /// Length is preserved because a device answers a read past its end
@@ -182,71 +231,71 @@ impl Rng {
 /// file nine times out of ten, where nothing parses it. Half the
 /// mutations are aimed at the first two blocks, which is where the
 /// superblock, the inode table and the directory blocks are.
-fn mutate(seed: &[u8], rng: &mut Rng) -> Vec<u8> {
-    let mut out = seed.to_vec();
-    if out.is_empty() {
-        return out;
+fn mutate(seed: &mut Seed<impl Read + Write + Seek>, rng: &mut Rng) {
+    let size = seed.size;
+    if size == 0 {
+        return;
     }
-    let metadata_end = out.len().min(8192);
+    let metadata_end = size.min(8192);
     let region = if rng.next() & 1 == 0 {
         metadata_end
     } else {
-        out.len()
+        size
     };
 
     match rng.below(5) {
         0 => {
             for _ in 0..=rng.below(8) {
                 let at = rng.below(region);
-                out[at] ^= 1u8 << rng.below(8);
+                let [byte] = read_at(&mut seed.contents, at);
+                seed.write(at, &[byte ^ (1u8 << rng.below(8))]);
             }
         }
         1 => {
             let at = rng.below(region);
-            let len = 1 + rng.below(16.min(out.len() - at));
+            let len = 1 + rng.below(16.min(size - at));
             let fill = if rng.next() & 1 == 0 { 0x00 } else { 0xff };
-            out[at..at + len].fill(fill);
+            seed.write(at, &[fill; 16][..len]);
         }
         2 => {
             let width = [2usize, 4, 8][rng.below(3)];
-            if out.len() >= width {
+            if size >= width {
                 let at = rng.below(region.saturating_sub(width) + 1) & !(width - 1);
-                if at + width <= out.len() {
+                if at + width <= size {
                     let value: u64 = match rng.below(4) {
                         0 => 0,
                         1 => 1,
                         2 => u64::MAX,
                         _ => rng.next(),
                     };
-                    // Little-endian: every multi-byte field in EROFS is.
-                    out[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+                    seed.write(at, &value.to_le_bytes()[..width]);
                 }
             }
         }
         3 => {
-            if out.len() >= 8 {
+            if size >= 8 {
                 let a = rng.below(region / 4) * 4;
                 let b = rng.below(region / 4) * 4;
-                if a + 4 <= out.len() && b + 4 <= out.len() {
-                    for i in 0..4 {
-                        out.swap(a + i, b + i);
-                    }
+                if a + 4 <= size && b + 4 <= size {
+                    let x = read_at::<4>(&mut seed.contents, a);
+                    let y = read_at::<4>(&mut seed.contents, b);
+                    seed.write(a, &y);
+                    seed.write(b, &x);
                 }
             }
         }
         _ => {
-            if out.len() >= 4 {
+            if size >= 4 {
                 let at = rng.below(region / 4) * 4;
-                if at + 4 <= out.len() {
-                    let word = u32::from_le_bytes(out[at..at + 4].try_into().expect("4 bytes"));
+                if at + 4 <= size {
+                    let word = u32::from_le_bytes(read_at(&mut seed.contents, at));
                     let delta = [1i64, -1, 2, -2, 255, -255][rng.below(6)];
                     let changed = (i64::from(word).wrapping_add(delta)) as u32;
-                    out[at..at + 4].copy_from_slice(&changed.to_le_bytes());
+                    seed.write(at, &changed.to_le_bytes());
                 }
             }
         }
     }
-    out
 }
 
 /// The case in flight, readable even if the lock was poisoned by the
@@ -287,8 +336,9 @@ fn every_committed_image_opens_and_lists_its_root() {
         "only {} images; the corpus has shrunk",
         images.len()
     );
-    for (name, bytes) in images {
-        let dev: Arc<dyn fs_core::BlockRead> = Arc::new(Bytes(bytes));
+    for path in images {
+        let name = path.display();
+        let dev = Arc::new(FileDevice::open(&path).unwrap());
         let fs = fs_erofs::Filesystem::open(dev)
             .unwrap_or_else(|e| panic!("{name}: an image mkfs.erofs wrote would not open: {e}"));
         let root = fs
@@ -322,17 +372,47 @@ fn deterministic_mutations_of_real_images_are_survived() {
     let worker_cases = Arc::clone(&cases);
     let worker_current = Arc::clone(&current);
     let worker = std::thread::spawn(move || {
+        let dir = ScratchDir::new("fuzz-decoder");
+        let image = dir.join("mutated.img");
         for target in targets() {
-            for (seed_name, bytes) in seeds(target.corpus) {
+            for seed in seeds(target.corpus) {
+                let seed_name = seed.file_name().unwrap().to_string_lossy();
+                let size = usize::try_from(seed.metadata().unwrap().len()).unwrap();
+                // Only structure parsers need bytes. Keep image seeds and their
+                // mutations on disk throughout.
+                let mut structure = target
+                    .run
+                    .map(|_| Seed::new(Cursor::new(read_small_file(&seed)), size));
+                let mut device = target.run.is_none().then(|| {
+                    copy_sparse_at(&seed, &image, 0);
+                    let file = OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&image)
+                        .unwrap();
+                    let reader = Arc::new(FileDevice::open(&image).unwrap()) as Arc<dyn BlockRead>;
+                    (Seed::new(file, size), reader)
+                });
                 for start in 0..SEEDS {
                     let mut rng = Rng::new(start);
                     for case in 0..CASES_PER_SEED {
                         *worker_current.lock().expect("progress lock") =
                             format!("{} / {seed_name} / seed {start} / case {case}", target.name);
-                        let mutated = mutate(&bytes, &mut rng);
-                        (target.run)(&mutated);
+                        if let Some((run, structure)) = target.run.zip(structure.as_mut()) {
+                            mutate(structure, &mut rng);
+                            run(structure.contents.get_ref());
+                            structure.reset();
+                        }
+                        if let Some((device, reader)) = device.as_mut() {
+                            mutate(device, &mut rng);
+                            walk_device(Arc::clone(reader));
+                            device.reset();
+                        }
                         worker_cases.fetch_add(1, Ordering::Relaxed);
                     }
+                }
+                if device.is_some() {
+                    assert_images_equal(&image, &seed, "the image seed after replay");
                 }
             }
         }

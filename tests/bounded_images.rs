@@ -3,31 +3,38 @@
 //! read a large file whole.
 
 use fs_erofs_test_support::{
-    assert_file_bytes, assert_image_unchanged, copy_sparse_at, fill_image_region, first_difference,
-    image_len, read_image_region, read_small_file, sha256_file, sha256_hex, snapshot_image,
+    assert_image_unchanged, assert_images_equal, copy_sparse_at, fill_image_region,
+    first_difference, image_len, read_image_region, read_small_file, sha256_file, snapshot_image,
     truncate_image, write_image_region, ScratchDir, SMALL_FILE,
 };
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+const IMAGE_LEN: u64 = (5 << 20) / 2 + 123;
 
 /// Longer than two buffers, with holes and with data on both sides of each.
-fn image() -> Vec<u8> {
-    let mut bytes = vec![0u8; (5 << 20) / 2 + 123];
+fn write_fixture(path: &Path, offset: u64, len: u64) {
+    let mut file = std::fs::File::create(path).unwrap();
+    file.set_len(offset + len).unwrap();
     for at in [0, 4095, 1 << 20, (1 << 20) + 5, (2 << 20) + 17] {
-        bytes[at] = 0xA5;
+        if at < len {
+            file.seek(SeekFrom::Start(offset + at)).unwrap();
+            file.write_all(&[0xA5]).unwrap();
+        }
     }
-    let last = bytes.len() - 1;
-    bytes[last] = 7;
-    bytes
+    if IMAGE_LEN <= len {
+        file.seek(SeekFrom::Start(offset + IMAGE_LEN - 1)).unwrap();
+        file.write_all(&[7]).unwrap();
+    }
 }
 
 #[test]
 fn a_snapshot_matches_until_a_byte_past_the_first_buffer_changes() {
     let dir = ScratchDir::new("bounded-snapshot");
     let path = dir.join("image.img");
-    let bytes = image();
-    std::fs::write(&path, &bytes).unwrap();
+    write_fixture(&path, 0, IMAGE_LEN);
     let before = snapshot_image(&path);
     assert_image_unchanged(&path, &before, "untouched");
-    assert_file_bytes(&path, &bytes, "untouched");
     let copy = dir.join("copy.img");
     copy_sparse_at(&path, &copy, 0);
     assert_eq!(first_difference(&path, &copy), None);
@@ -55,14 +62,16 @@ fn a_longer_image_is_a_changed_image() {
 fn an_embedded_copy_starts_at_its_offset() {
     let dir = ScratchDir::new("bounded-embed");
     let path = dir.join("image.img");
-    let bytes = image();
-    std::fs::write(&path, &bytes).unwrap();
+    write_fixture(&path, 0, IMAGE_LEN);
     let embedded = dir.join("embedded.img");
     copy_sparse_at(&path, &embedded, 4096);
-    let mut want = vec![0u8; 4096];
-    want.extend_from_slice(&bytes);
-    assert_file_bytes(&embedded, &want, "embedded");
-    assert_eq!(sha256_file(&embedded), sha256_hex(&want));
+    let expected = dir.join("expected.img");
+    write_fixture(&expected, 4096, IMAGE_LEN);
+    assert_images_equal(&embedded, &expected, "embedded");
+    assert_eq!(
+        sha256_file(&embedded),
+        "04b798ff6cf5e3704cda8b5ffb09a9ac71767ced8a0e93ae0ff18c94a981da73"
+    );
 }
 
 #[test]
@@ -79,7 +88,10 @@ fn a_small_file_is_read_whole() {
 fn a_larger_file_is_not() {
     let dir = ScratchDir::new("bounded-large");
     let path = dir.join("large");
-    std::fs::write(&path, vec![0u8; SMALL_FILE as usize + 1]).unwrap();
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(SMALL_FILE + 1)
+        .unwrap();
     read_small_file(&path);
 }
 
@@ -87,15 +99,28 @@ fn a_larger_file_is_not() {
 fn a_region_longer_than_a_buffer_is_filled_and_a_cut_keeps_the_head() {
     let dir = ScratchDir::new("bounded-damage");
     let path = dir.join("image.img");
-    let mut want = image();
-    std::fs::write(&path, &want).unwrap();
+    write_fixture(&path, 0, IMAGE_LEN);
+    let at = 4000;
     let len = (1 << 20) + 3;
-    fill_image_region(&path, 4000, len as u64, 0xFF);
-    want[4000..4000 + len].fill(0xFF);
-    assert_file_bytes(&path, &want, "filled");
-    truncate_image(&path, image_len(&path) / 2);
-    want.truncate(want.len() / 2);
-    assert_file_bytes(&path, &want, "cut");
+    fill_image_region(&path, at, len, 0xFF);
+
+    let expected = dir.join("expected.img");
+    write_fixture(&expected, 0, IMAGE_LEN);
+    let mut expected_file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&expected)
+        .unwrap();
+    expected_file.seek(SeekFrom::Start(at)).unwrap();
+    assert_eq!(
+        io::copy(&mut io::repeat(0xFF).take(len), &mut expected_file).unwrap(),
+        len
+    );
+    assert_images_equal(&path, &expected, "filled");
+
+    let cut = image_len(&path) / 2;
+    truncate_image(&path, cut);
+    expected_file.set_len(cut).unwrap();
+    assert_images_equal(&path, &expected, "cut");
 }
 
 #[test]
