@@ -964,6 +964,17 @@ impl ImageGuard {
                     dest.display()
                 )));
             }
+            // A named pipe, socket or device node is not a file to publish over: the
+            // rename would replace the node itself.
+            let kind = local.file_type();
+            if kind.is_fifo() || kind.is_socket() || kind.is_block_device() || kind.is_char_device()
+            {
+                return Err(CliError::failed(format!(
+                    "{}: is a named pipe, socket or device, not a regular file, so it is not \
+                     replaced; give another destination",
+                    dest.display()
+                )));
+            }
             Ok(())
         }
     }

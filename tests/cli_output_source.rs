@@ -207,3 +207,32 @@ fn a_failed_rename_leaves_no_staging_file() {
         assert!(dest.is_dir(), "{verb}: the directory was replaced");
     }
 }
+
+#[test]
+fn a_destination_that_is_a_named_pipe_is_not_replaced() {
+    use std::os::unix::fs::FileTypeExt;
+    for verb in ["read", "xattr", "export"] {
+        let s = Source::new(&format!("out-fifo-{verb}"));
+        let pipe = s.dir.join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo");
+        for replace in [false, true] {
+            let what = format!("{verb} (replace {replace})");
+            let out = s.run(verb, &pipe, replace);
+            assert_eq!(out.status.code(), Some(1), "{what}: {}", stderr(&out));
+            assert!(
+                stderr(&out).contains("not a regular file"),
+                "{what}: {}",
+                stderr(&out)
+            );
+            assert!(
+                fs::symlink_metadata(&pipe).unwrap().file_type().is_fifo(),
+                "{what}: the pipe was replaced"
+            );
+            assert!(!s.dir.join("pipe.partial").exists(), "{what}");
+        }
+    }
+}
