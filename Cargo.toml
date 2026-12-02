@@ -171,9 +171,6 @@ codegen-units = 1
 opt-level = 3
 panic = "unwind"
 
-[profile.test]
-debug = "line-tables-only"
-
 [profile.test-opt]
 inherits = "release"
 lto = false
