@@ -72,7 +72,7 @@ grep -q 'HEAVY: ${{ needs.changes.outputs.heavy }}' "$wf" && ok || bad "ci-ok pa
 grep -q 'HEAVY_NOW: ${{ steps.now.outputs.heavy }}' "$wf" && ok || bad "ci-ok asks again and passes HEAVY_NOW"
 grep -q 'top: ${{ steps.h.outputs.top }}' "$wf" && ok || bad "the changes job outputs top"
 grep -q 'pull-requests: read' "$wf" && ok || bad "the changes job may read pull requests"
-for job in benchmark fixtures cli-windows-x86_64 cli-windows-arm64; do
+for job in fixtures cli-windows-x86_64 cli-windows-arm64; do
   awk -v j="  $job:" '$0 == j {f=1; next} f && /^  [a-z]/ {f=0} f' "$wf" |
     grep "needs.changes.outputs.heavy == 'true'" >/dev/null && ok || bad "$job is gated on heavy"
 done

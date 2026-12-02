@@ -120,7 +120,7 @@ env:
   # documentation alone, and the heavy jobs below on a lower layer of a
   # stack -- and ci-ok still needs every job and rejects failures,
   # cancellations and any other skip (scripts/ci-verdict.sh).
-  CI_GATE_NON_GATING: "fixtures benchmark cli-windows-x86_64 cli-windows-arm64 benchmark-gate fixtures-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate"
+  CI_GATE_NON_GATING: "fixtures cli-windows-x86_64 cli-windows-arm64 fixtures-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate"
   # FULL SUITE ON THE TOP OF A STACK, FAST CHECKS BELOW (owner-approved
   # trial, 2026-11-20). The jobs that run only when the changes job says
   # `heavy` (scripts/ci-heavy.sh): the merge queue, a push to main, a manual
@@ -128,7 +128,7 @@ env:
   # test-arm64 and suite-in-vm carry no condition of their own: they need
   # fixtures and are skipped with it. ci-ok accepts the skip of these jobs,
   # and no others, when heavy is false.
-  HEAVY_JOBS: "benchmark fixtures test test-arm64 suite-in-vm cli-windows-x86_64 cli-windows-arm64 benchmark-gate fixtures-gate test-gate test-arm64-gate suite-in-vm-gate cli-windows-x86_64-gate cli-windows-arm64-gate"
+  HEAVY_JOBS: "fixtures test test-arm64 suite-in-vm cli-windows-x86_64 cli-windows-arm64 fixtures-gate test-gate test-arm64-gate suite-in-vm-gate cli-windows-x86_64-gate cli-windows-arm64-gate"
 
 jobs:
   changes-gate:
@@ -329,53 +329,6 @@ jobs:
         with:
           name: tier-logs-unit
           path: tmp/logs/*.log
-          if-no-files-found: error
-
-  benchmark-gate:
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
-    steps:
-      - id: pick
-        if: ${{ !github.event.pull_request.head.repo.fork }}
-        run: runner-gate pick linux-x64
-
-  benchmark:
-    name: EROFS fixed-output LZ4HC performance
-    needs: [changes, benchmark-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ needs.benchmark-gate.outputs.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
-      - name: Install chore
-        run: scripts/ci-install-chore.sh
-      - name: chore siblings
-        run: chore siblings
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.95.0
-      - name: Test stateless HC compatibility path
-        run: cargo test --locked --lib --no-default-features
-      - name: Run benchmark and correctness checks
-        run: |
-          set -o pipefail
-          cargo bench --locked --features bench-reuse,bench-liblz4 --bench erofs_lz4hc 2>&1 | tee lz4hc-benchmark.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: erofs-lz4hc-benchmark
-          path: lz4hc-benchmark.txt
           if-no-files-found: error
 
   fixtures-gate:
@@ -693,79 +646,6 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
-  cli-gate:
-    needs: changes
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
-    steps:
-      - id: pick
-        if: ${{ !github.event.pull_request.head.repo.fork }}
-        run: runner-gate pick linux-x64
-
-  cli:
-    name: cli (the installed tools, on PATH)
-    needs: [changes, cli-gate]
-    runs-on: ${{ needs.cli-gate.outputs.runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
-      - name: Install chore
-        run: scripts/ci-install-chore.sh
-      - name: chore siblings
-        run: chore siblings
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.95.0
-      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
-      # program of the run that saved it, and this job restored it before
-      # building its own beside it, on a work volume with a 10 GiB limit.
-      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
-      - name: Cache cargo's downloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cli-cargo-
-      - name: chore cli:install
-        run: chore cli:install
-      # FIRST on PATH, ahead of anything the runner has under the same
-      # names -- which doctor then reports as present and not run.
-      - name: The staged tools first on PATH
-        run: scripts/cli-install.sh --print-bin-dir >> "$GITHUB_PATH"
-      - name: chore test:cli
-        id: tier
-        run: chore test:cli
-      # The tarball release.yml attaches, from the build the tier just
-      # tested: bin/, the man pages, the completions, CAVEATS and LICENSE,
-      # each dotted name a relative symlink answering for this version.
-      - name: The release tarball, packaged and its layout checked
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
-          mkdir -p tmp/package
-          cd tmp/package
-          bash ../../../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64
-      - name: Keep the tier logs
-        # Not before the tier ran: there is no log then, and this step's red
-        # would hide the real one.
-        if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tier-logs-cli
-          path: tmp/logs/*.log
-          if-no-files-found: error
-
   # The tools as a Windows user gets them (#185): built natively for
   # x86_64-pc-windows-msvc on windows-latest and for aarch64-pc-windows-msvc
   # on windows-11-arm, each packaged by rust-fs-core's package-cli into the
@@ -976,17 +856,6 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
-  semver-gate:
-    needs: changes
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
-    steps:
-      - id: pick
-        if: ${{ !github.event.pull_request.head.repo.fork }}
-        run: runner-gate pick linux-x64
-
   # ONE CHECK GATES A MERGE, AND IT STANDS FOR EVERY JOB (#123).
   #
   # Branch protection names checks, and a check is a job name. Naming
@@ -998,24 +867,31 @@ jobs:
   # job that passed, and an aggregate that only runs when its needs
   # succeeded would be skipped itself — and a skipped required check
   # never reports at all.
-  semver:
-    # `chore check:semver`: this tree's public API against the newest
-    # version on crates.io, refusing a break the version in Cargo.toml does
-    # not declare. Why, and what it cannot see, is at the top of
-    # ../rust-fs-core/scripts/semver-check.sh.
-    name: semver (public API against crates.io)
+  checks-gate:
+    needs: changes
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
+    steps:
+      - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        run: runner-gate pick linux-x64
+
+  # THE SHORT CHECKS, ONE JOB: one runner and one setup. Each is its own step, and runs whatever happened to
+  # the one before it. The last step fails the job unless each succeeded; the benchmark alone may be skipped,
+  # and only where this run's plan leaves it out.
+  checks:
+    name: checks (cli, semver, benchmark)
     # Needs changes so that re-running changes re-runs it
     # (scripts/ci-cancel-below.sh).
-    needs: [changes, semver-gate]
-    runs-on: ${{ needs.semver-gate.outputs.runner }}
-    timeout-minutes: 30
+    needs: [changes, checks-gate]
+    runs-on: ${{ needs.checks-gate.outputs.runner }}
+    timeout-minutes: 45
     env:
       # The version ../rust-fs-core/scripts/semver-check.sh expects. A prebuilt binary,
       # checksum-verified by the action, rather than a ten-minute build.
       CARGO_SEMVER_CHECKS_VERSION: "0.50.0"
-      # A failing tier prints only its verdict by default. Here the tail IS
-      # the answer -- which items broke -- so it is printed in full.
-      OUTPUT_BUDGET_FAIL_TAIL: "200"
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
@@ -1027,18 +903,95 @@ jobs:
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
-        # rust-fs-core, whose semver-check.sh this job runs in place.
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit.
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cli-cargo-
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks@${{ env.CARGO_SEMVER_CHECKS_VERSION }}
+      - name: ready
+        id: ready
+        run: cargo --version
+      # --- cli
+      - name: chore cli:install
+        run: chore cli:install
+      # FIRST on PATH, ahead of anything the runner has under the same
+      # names -- which doctor then reports as present and not run.
+      - name: The staged tools first on PATH
+        run: scripts/cli-install.sh --print-bin-dir >> "$GITHUB_PATH"
+      - name: chore test:cli
+        id: tier
+        run: chore test:cli
+      # The tarball release.yml attaches, from the build the tier just
+      # tested: bin/, the man pages, the completions, CAVEATS and LICENSE,
+      # each dotted name a relative symlink answering for this version.
+      - name: The release tarball, packaged and its layout checked
+        id: tarball
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          mkdir -p tmp/package
+          cd tmp/package
+          bash ../../../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64
+      - name: Keep the tier logs
+        # Not before the tier ran: there is no log then, and this step's red
+        # would hide the real one.
+        if: always() && steps.tier.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-cli
+          path: tmp/logs/*.log
+          if-no-files-found: error
+      # --- semver: this tree's public API against the newest version on crates.io, refusing a break the version in
+      # Cargo.toml does not declare. Why, and what it cannot see, is at the top of
+      # ../rust-fs-core/scripts/semver-check.sh.
       - name: chore check:semver
+        id: semver
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         shell: bash
+        env:
+          # A failing tier prints only its verdict by default. Here the tail IS
+          # the answer -- which items broke -- so it is printed in full.
+          OUTPUT_BUDGET_FAIL_TAIL: "200"
         run: chore check:semver
+      # --- EROFS fixed-output LZ4HC performance
+      - name: Test stateless HC compatibility path
+        id: stateless
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        run: cargo test --locked --lib --no-default-features
+      - name: Run benchmark and correctness checks
+        id: benchmark
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        run: |
+          set -o pipefail
+          cargo bench --locked --features bench-reuse,bench-liblz4 --bench erofs_lz4hc 2>&1 | tee lz4hc-benchmark.txt
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.benchmark.outcome != 'skipped'
+        with:
+          name: erofs-lz4hc-benchmark
+          path: lz4hc-benchmark.txt
+          if-no-files-found: error
+      - name: Every check ran and succeeded
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOMES: cli=${{ steps.tier.outcome }} tarball=${{ steps.tarball.outcome }} semver=${{ steps.semver.outcome }}
+          BENCHMARK: stateless=${{ steps.stateless.outcome }} benchmark=${{ steps.benchmark.outcome }}
+          WANTED: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        run: bash scripts/ci-checks-verdict.sh
 
   below-gate:
     needs: changes
@@ -1084,7 +1037,7 @@ jobs:
         run: bash scripts/ci-cancel-below.sh
 
   ci-ok-gate:
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, benchmark-gate, benchmark, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, semver-gate, semver]
+    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
     if: always()
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
@@ -1098,7 +1051,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, benchmark-gate, benchmark, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, semver-gate, semver, ci-ok-gate]
+    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     # Asking ci-heavy.sh again, below.
     permissions:
