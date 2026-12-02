@@ -116,7 +116,7 @@ block below | grep 'actions: write' >/dev/null && ok || bad "the below job may c
 block below | grep '^    needs: \[changes' >/dev/null && ok || bad "the below job needs changes for its top answer"
 block ci-ok | grep 'needs: \[changes-gate, changes, below-gate, below,' >/dev/null && ok || bad "ci-ok needs the below job"
 block unit | grep '^    needs: \[changes' >/dev/null && ok || bad "unit needs changes, so the re-run brings it back"
-for j in cli semver; do
+for j in checks; do
   block "$j" | grep '^    needs: \[changes' >/dev/null && ok || bad "$j needs changes, so the re-run brings it back"
 done
 
