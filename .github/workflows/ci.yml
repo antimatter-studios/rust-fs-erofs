@@ -253,6 +253,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
@@ -362,6 +363,8 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       - name: Test stateless HC compatibility path
         run: cargo test --locked --lib --no-default-features
       - name: Run benchmark and correctness checks
@@ -458,6 +461,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
@@ -567,6 +571,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
@@ -718,6 +723,8 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.
@@ -813,6 +820,8 @@ jobs:
           echo "rust-fs-core at $ref ($(git -C ../rust-fs-core rev-parse --short HEAD))"
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.
@@ -914,6 +923,8 @@ jobs:
           echo "rust-fs-core at $ref ($(git -C ../rust-fs-core rev-parse --short HEAD))"
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.
@@ -1020,8 +1031,8 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks@${{ env.CARGO_SEMVER_CHECKS_VERSION }}

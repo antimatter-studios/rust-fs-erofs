@@ -7,3 +7,5 @@
 # link fails. So the pin has to exist, and it has to match the family.
 channel = "1.95.0"
 components = ["rustfmt", "clippy"]
+# Without this rustup fetches its default profile: the documentation too.
+profile = "minimal"

@@ -56,6 +56,8 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.
