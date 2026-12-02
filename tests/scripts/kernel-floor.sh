@@ -22,7 +22,6 @@ pass=0; fail=0
 ok()   { pass=$((pass + 1)); }
 bad()  { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 
-printf 'kernel-floor\n'
 
 floors="$(grep -oE 'test-floor\.sh (--refuse-ignored )?kernel [0-9]+' chores.yml | awk '{ print $NF }')"
 if [ "$(printf '%s\n' "$floors" | grep -c .)" -ne 1 ]; then
@@ -51,5 +50,5 @@ fi
 if [ "$floor" -le "$declared" ]; then ok; else
     bad "a kernel run that executed all $declared tests is refused by floor $floor"
 fi
-printf '  %d passed, %d failed\n' "$pass" "$fail"
+printf 'kernel-floor: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

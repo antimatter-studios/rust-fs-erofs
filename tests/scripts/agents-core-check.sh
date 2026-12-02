@@ -25,7 +25,6 @@ check() {
     else fail=$((fail + 1)); printf '  FAIL  %s (exit %s, wanted %s)\n' "$name" "$got" "$want"; fi
 }
 
-printf 'agents-core-check\n'
 check "a clean file passes" zero
 sed -i.t 's/lexically lowest/lexically highest/' AGENTS.md && rm -f AGENTS.md.t
 check "a word changed inside the block" nonzero; restore
@@ -44,5 +43,5 @@ check "a marker that disagrees with the content" nonzero; restore
 rm -f AGENTS.md
 check "no AGENTS.md at all" nonzero; restore
 
-printf '  %d passed, %d failed\n' "$pass" "$fail"
+printf 'agents-core-check: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

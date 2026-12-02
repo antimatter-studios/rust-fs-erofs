@@ -15,7 +15,6 @@ cd "$ROOT" || exit 1
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); }
 bad()  { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
-printf 'skip-gate\n'
 calls="$(grep -nE 'test-floor\.sh' chores.yml .github/workflows/*.yml 2>/dev/null \
     | grep -vE ':[0-9]+:\s*#' || true)"
 count="$(printf '%s\n' "$calls" | grep -c . || true)"
@@ -26,5 +25,5 @@ missing="$(printf '%s\n' "$calls" | grep -v -- '--refuse-ignored' | grep . || tr
 if [ -z "$missing" ]; then ok; else
     bad "these floors would let an ignored test pass:"$'\n'"$missing"
 fi
-printf '  %d passed, %d failed\n' "$pass" "$fail"
+printf 'skip-gate: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

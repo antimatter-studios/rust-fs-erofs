@@ -32,7 +32,6 @@ bad()  { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 got_host="$(env -u FLTH_GUEST -u FS_EROFS_TEST_TMPDIR bash scripts/test.sh --print-temp-dir)"
 got_guest="$(env -u FS_EROFS_TEST_TMPDIR FLTH_GUEST=1 bash scripts/test.sh --print-temp-dir)"
 
-printf 'scratch-dir\n'
 
 case "$got_host" in
     "$ROOT"/tmp/*) ok ;;
@@ -94,5 +93,5 @@ $(grep -n 'starts_with(repo' tests/support/src/*.rs || true)
 EOF
 if [ "$guard_fails" -eq 0 ]; then ok; else fail=$((fail + guard_fails)); fi
 
-printf '  %d passed, %d failed\n' "$pass" "$fail"
+printf 'scratch-dir: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

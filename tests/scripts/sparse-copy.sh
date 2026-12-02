@@ -18,7 +18,6 @@ pass=0; fail=0
 ok()  { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 
-printf 'sparse-copy\n'
 
 mkdir -p "$ROOT/tmp"
 work="$(mktemp -d "$ROOT/tmp/sparse-copy.XXXXXX")"
@@ -87,5 +86,5 @@ fi
 
 if "$COPY" "$src" 2>/dev/null; then bad "one argument must be a usage error"; else ok; fi
 
-printf '  %d passed, %d failed\n' "$pass" "$fail"
+printf 'sparse-copy: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
