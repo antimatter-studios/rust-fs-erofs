@@ -942,31 +942,30 @@ impl ImageGuard {
             // Not there yet: a file that does not exist cannot be the image.
             return Ok(());
         };
+        // By the file, not by its spelling: a hard link has another canonical path, and
+        // core compares the files themselves.
+        #[cfg(not(unix))]
+        {
+            let _ = (image, &local);
+            transfer::refuse_image_alias(&self.shown, dest)
+        }
         #[cfg(unix)]
-        let same = {
+        {
             use std::os::unix::fs::{FileTypeExt, MetadataExt};
             let device_kind = (image.file_type().is_block_device()
                 && local.file_type().is_block_device())
                 || (image.file_type().is_char_device() && local.file_type().is_char_device());
-            (image.dev() == local.dev() && image.ino() == local.ino())
-                || (device_kind && image.rdev() == local.rdev())
-        };
-        #[cfg(not(unix))]
-        let same = {
-            let _ = (image, &local);
-            matches!(
-                (std::fs::canonicalize(&self.shown), std::fs::canonicalize(dest)),
-                (Ok(a), Ok(b)) if a == b
-            )
-        };
-        if same {
-            return Err(CliError::failed(format!(
-                "image {} and local path {} identify the same file or device",
-                self.shown.display(),
-                dest.display()
-            )));
+            let same = (image.dev() == local.dev() && image.ino() == local.ino())
+                || (device_kind && image.rdev() == local.rdev());
+            if same {
+                return Err(CliError::failed(format!(
+                    "image {} and local path {} identify the same file or device",
+                    self.shown.display(),
+                    dest.display()
+                )));
+            }
+            Ok(())
         }
-        Ok(())
     }
 }
 
