@@ -76,8 +76,7 @@ jobs:
           toolchain: "1.95.0"
       - name: Install benchmark tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential autoconf automake libtool \
+          bash scripts/ci-ensure-packages.sh build-essential autoconf automake libtool \
             pkg-config uuid-dev libselinux1-dev liblz4-dev liblzma-dev libzstd-dev \
             zlib1g-dev gh jq pandoc
       - name: Build the pinned EROFS oracle

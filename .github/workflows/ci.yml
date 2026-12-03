@@ -236,7 +236,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's
         # checksums: the siblings, the tools and the tests all come
@@ -278,7 +278,7 @@ jobs:
       - name: The ci-ok truth table
         run: |
           set -euo pipefail
-          command -v jq >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq jq; }
+          command -v jq >/dev/null || bash scripts/ci-ensure-packages.sh jq
           bash tests/scripts/ci-verdict.sh
           bash tests/scripts/ci-heavy.sh
           bash tests/scripts/ci-cancel-below.sh
@@ -380,7 +380,7 @@ jobs:
           echo "good=$good" >> "$GITHUB_OUTPUT"
       - name: C toolchain for the gated runner
         if: steps.whole.outputs.good != 'true'
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         if: steps.whole.outputs.good != 'true'
         run: scripts/ci-install-chore.sh
@@ -443,7 +443,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -549,7 +549,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -628,7 +628,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -924,7 +924,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
