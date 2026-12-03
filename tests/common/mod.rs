@@ -357,10 +357,16 @@ pub fn run_mkfs_erofs(extra_args: &[&str], out_path: &Path, source_dir: &Path) -
 /// A `tempfile::tempdir()` under /tmp -- which is what this used to do
 /// -- is a path `mkfs.erofs` in the guest cannot open.
 pub fn build_with_mkfs_erofs(args: &[&str], tree: &mkfs::Node<'static>) -> DiskImage {
+    build_with_mkfs_erofs_from(args, |src| materialize_tree(src, tree))
+}
+
+/// [`build_with_mkfs_erofs`], with the source tree made by `source`
+/// straight on disk, so that a large file is never held to be written out.
+pub fn build_with_mkfs_erofs_from(args: &[&str], source: impl FnOnce(&Path)) -> DiskImage {
     let dir = ScratchDir::new("mkfs");
     let src = dir.join("src");
     let img = dir.join("out.img");
-    materialize_tree(&src, tree);
+    source(&src);
     let result = run_mkfs_erofs(args, &img, &src);
     if result.status_code != Some(0) {
         panic!(

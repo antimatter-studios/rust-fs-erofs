@@ -122,6 +122,15 @@ pub fn ok(cmd: &mut Command) -> Output {
     out
 }
 
+/// [`ok`], with the command's stdout sent to the file `to` and none of it
+/// held: for the verbs whose stdout is a file's bytes.
+#[track_caller]
+pub fn ok_into(cmd: &mut Command, to: impl AsRef<Path>) -> Output {
+    let to = to.as_ref();
+    let file = std::fs::File::create(to).unwrap_or_else(|e| panic!("create {}: {e}", to.display()));
+    ok(cmd.stdout(file))
+}
+
 /// The value of `"key": ...` in a JSON report: enough of a reader for the
 /// flat reports these tests check, without a JSON dependency. Strings
 /// come back without their quotes; anything else as written.

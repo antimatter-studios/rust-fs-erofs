@@ -23,7 +23,8 @@
 //! its own homework never ran.
 
 use crate::common::{
-    build_with_mkfs_erofs, dir, file, image_device, mixed_run_files, open_image_path, DiskImage,
+    build_with_mkfs_erofs, build_with_mkfs_erofs_from, dir, file, image_device, mixed_run_files,
+    open_image_path, DiskImage,
 };
 use fs_core::BlockRead;
 use fs_erofs::{mkfs, Filesystem};
@@ -2058,14 +2059,19 @@ fn oracle_multidevice_round_trip() {
 /// the way the surveys above do.
 #[test]
 fn a_pcluster_decoding_to_more_than_a_megabyte_still_reads() {
-    // Compressible enough that one pcluster covers megabytes.
-    let payload = vec![0u8; 24 * 1024 * 1024];
-    let tree = dir(vec![("zeros.bin", file(&payload))]);
-    let img = build_with_mkfs_erofs(&["-b4096", "-zlz4hc", "-C65536"], &tree);
+    // Compressible enough that one pcluster covers megabytes: a sparse
+    // file of zeros, which costs neither the disk nor this process its size.
+    const SIZE: u64 = 24 << 20;
+    let img = build_with_mkfs_erofs_from(&["-b4096", "-zlz4hc", "-C65536"], |src| {
+        std::fs::create_dir_all(src).expect("create the source directory");
+        std::fs::File::create(src.join("zeros.bin"))
+            .and_then(|zeros| zeros.set_len(SIZE))
+            .expect("make the source file");
+    });
 
     let fs = open_image_path(&img.path);
     let inode = fs.lookup_path("/zeros.bin").expect("lookup");
-    assert_eq!(inode.size, payload.len() as u64);
+    assert_eq!(inode.size, SIZE);
 
     // One read spanning the first pcluster, and one deep inside a later
     // one, so the forward lcluster walk has to reach across a span

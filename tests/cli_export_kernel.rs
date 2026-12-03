@@ -4,9 +4,9 @@ use crate::cli_support::*;
 use fs_core::FileDevice;
 use fs_erofs::{DataLayout, Filesystem, Inode};
 use fs_erofs_test_support::{
-    assert_file_bytes, assert_fsck_clean, assert_image_unchanged, copy_sparse_at,
-    guest_kernel_report, mkfs_from_guest_tree, oracle, read_image_region, sha256_file, sha256_hex,
-    snapshot_image, write_image_region, ScratchDir,
+    assert_file_bytes, assert_fsck_clean, assert_image_unchanged, assert_images_equal,
+    copy_sparse_at, guest_kernel_report, mkfs_from_guest_tree, oracle, read_image_region,
+    sha256_file, snapshot_image, write_image_region, ScratchDir,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -70,8 +70,12 @@ fn export_matches_kernel_and_reference_digests_with_shared_publication_rules() {
             assert_eq!(json_field(&report, "replaced"), "false");
             assert_eq!(std::fs::metadata(&dest).unwrap().len(), size);
             assert_eq!(&sha256_file(&dest), want);
-            let raw = ok(tool("fs.erofs").arg(&image).args(["export", &path, "-"]));
-            assert_file_bytes(&dest, &raw.stdout, "export to stdout");
+            let stream = dir.join("stream");
+            let raw = ok_into(
+                tool("fs.erofs").arg(&image).args(["export", &path, "-"]),
+                &stream,
+            );
+            assert_images_equal(&dest, &stream, "export to stdout");
             assert!(raw.stderr.is_empty());
             std::fs::write(&dest, b"keep me").unwrap();
             let refused = tool("fs.erofs")
@@ -113,11 +117,15 @@ fn export_matches_kernel_and_reference_digests_with_shared_publication_rules() {
         assert!(help.contains("fs.erofs rootfs.erofs export"), "{help}");
         let embedded = dir.join("embedded");
         copy_sparse_at(&image, &embedded, 4096);
-        let out = ok(tool("fs.erofs")
-            .arg(&embedded)
-            .args(["--offset", "4096", "export", "/big", "-"]));
+        let stream = dir.join("embedded-stream");
+        ok_into(
+            tool("fs.erofs")
+                .arg(&embedded)
+                .args(["--offset", "4096", "export", "/big", "-"]),
+            &stream,
+        );
         assert_eq!(
-            &sha256_hex(&out.stdout),
+            &sha256_file(&stream),
             kernel.get(&("sha256".into(), "big".into())).unwrap()
         );
         assert_image_unchanged(&image, &before, "export changed its source");

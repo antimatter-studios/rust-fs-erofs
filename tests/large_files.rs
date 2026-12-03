@@ -1,13 +1,13 @@
 //! Multi-megabyte file round-trips. Uses a deterministic PRNG so the
 //! test is reproducible without storing megabytes of expected bytes.
 //!
-//! The image is built into a file, and the expected bytes are generated
-//! again a mebibyte at a time to compare against, so the 100 MB case
-//! holds the file's contents once at a time -- in the tree while it is
-//! built, then in the read-back buffer -- and never the image.
+//! The writer reads the file's bytes from the generator as it builds the
+//! image into a file, and they are read back and compared a mebibyte at a
+//! time, so the 100 MB case holds neither the file nor the image.
 
 use crate::common::{dir, DiskImage};
 use fs_erofs::mkfs;
+use std::io::Read;
 
 /// xorshift64 PRNG -- deterministic, keeps the test cheap. Filling one
 /// buffer, or several in turn whose lengths are multiples of 8, gives the
@@ -41,12 +41,44 @@ fn fill_pseudo_random(buf: &mut [u8], seed: u64) {
     PseudoRandom::new(seed).fill(buf);
 }
 
-/// An image of one regular file, `/big.bin`, holding `payload`. The
-/// payload moves into the tree rather than being copied.
-fn one_file_image(payload: Vec<u8>) -> DiskImage {
-    let big = mkfs::Node::File {
+/// The [`PseudoRandom`] stream as a reader of `left` bytes, made a block
+/// at a time as they are read.
+struct Generated {
+    random: PseudoRandom,
+    block: [u8; 4096],
+    /// The first byte of `block` not yet read.
+    at: usize,
+    left: usize,
+}
+
+impl Read for Generated {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.block.len() {
+            self.random.fill(&mut self.block);
+            self.at = 0;
+        }
+        let n = buf.len().min(self.left).min(self.block.len() - self.at);
+        buf[..n].copy_from_slice(&self.block[self.at..self.at + n]);
+        self.at += n;
+        self.left -= n;
+        Ok(n)
+    }
+}
+
+/// An image of one regular file, `/big.bin`, of `n_bytes` of the stream
+/// `seed` starts.
+fn one_file_image(n_bytes: usize, seed: u64) -> DiskImage {
+    let content = mkfs::Content::new(n_bytes as u64, move || {
+        Ok(Generated {
+            random: PseudoRandom::new(seed),
+            block: [0; 4096],
+            at: 4096,
+            left: n_bytes,
+        })
+    });
+    let big = mkfs::Node::StreamedFile {
         mode: mkfs::DEFAULT_FILE_MODE,
-        data: payload,
+        content,
         meta: mkfs::NodeMeta::default(),
         xattrs: Vec::new(),
     };
@@ -56,25 +88,21 @@ fn one_file_image(payload: Vec<u8>) -> DiskImage {
 /// Build an image of one file of size `n_bytes`, read it all back,
 /// and verify byte-for-byte equality.
 fn round_trip_size(n_bytes: usize, seed: u64) {
-    let mut payload = vec![0u8; n_bytes];
-    fill_pseudo_random(&mut payload, seed);
-
-    let img = one_file_image(payload);
+    let img = one_file_image(n_bytes, seed);
     let fs = img.open();
     let inode = fs.lookup_path("/big.bin").unwrap();
     assert_eq!(inode.size as usize, n_bytes);
-    let mut buf = vec![0u8; n_bytes];
-    fs.read_file(&inode, 0, &mut buf).unwrap();
-    assert_eq!(buf.len(), n_bytes);
-    // Use chunked compare so failure messages don't dump megabytes, and
-    // the expected bytes are generated a mebibyte at a time.
+    // Compared a mebibyte at a time, which also keeps a failure message
+    // from dumping megabytes.
     let mut expected = PseudoRandom::new(seed);
+    let mut got = vec![0u8; 1 << 20];
     let mut want = vec![0u8; 1 << 20];
-    for (part, got) in buf.chunks(want.len()).enumerate() {
-        let want = &mut want[..got.len()];
-        expected.fill(want);
-        for (i, (a, b)) in got.iter().zip(want.iter()).enumerate() {
-            assert_eq!(a, b, "byte {} differs", part * (1 << 20) + i);
+    for start in (0..n_bytes).step_by(1 << 20) {
+        let n = (n_bytes - start).min(1 << 20);
+        fs.read_file(&inode, start as u64, &mut got[..n]).unwrap();
+        expected.fill(&mut want[..n]);
+        for (i, (a, b)) in got[..n].iter().zip(&want[..n]).enumerate() {
+            assert_eq!(a, b, "byte {} differs", start + i);
         }
     }
 }

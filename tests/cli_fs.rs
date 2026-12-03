@@ -128,8 +128,9 @@ fn read_writes_each_file_s_exact_bytes_to_stdout_or_a_file() {
         ("/big", pattern(20_000, 1)),
         ("/sub/deep/leaf", pattern(5000, 2)),
     ] {
-        let out = ok(tool("fs.erofs").args([&img, "read", path]));
-        assert!(out.stdout == want, "{path}: the bytes read differ");
+        let read = image_path("read-stdout");
+        ok_into(tool("fs.erofs").args([&img, "read", path]), &read);
+        assert_file_bytes(&read, &want, &format!("{path}: the bytes read"));
     }
     let dest = image_path("read-o");
     let out = ok(tool("fs.erofs").args([&img, "read", "/big", "-o", &dest]));

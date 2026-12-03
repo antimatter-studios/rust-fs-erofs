@@ -15,7 +15,9 @@
 
 use crate::cli_support::*;
 use crate::common::{build_with_mkfs_erofs, dir, file, symlink};
-use fs_erofs_test_support::{copy_sparse_at, oracle, read_image_region, write_image_region};
+use fs_erofs_test_support::{
+    assert_file_bytes, copy_sparse_at, oracle, read_image_region, write_image_region, ScratchDir,
+};
 
 /// The source: every size boundary a 4 KiB block has, a MiB of noise, a
 /// long name, deep nesting, a directory that spans blocks, and symlinks.
@@ -82,12 +84,14 @@ fn check(args: &[&str]) {
     let built = build_with_mkfs_erofs(args, &tree);
     let image = built.path.display().to_string();
 
+    let streams = ScratchDir::new("cli-fs-oracle-read");
+    let read = streams.join("read");
     for (path, bytes) in &files {
-        let read = ok(tool("fs.erofs").args([&image, "read", &format!("/{path}")]));
-        assert!(
-            read.stdout == *bytes,
-            "{args:?} /{path}: the bytes read are not the source's"
+        ok_into(
+            tool("fs.erofs").args([&image, "read", &format!("/{path}")]),
+            &read,
         );
+        assert_file_bytes(&read, bytes, &format!("{args:?} /{path}: the bytes read"));
     }
     let root = stdout(&ok(tool("fs.erofs").args([&image, "ls", "/"])));
     for name in [

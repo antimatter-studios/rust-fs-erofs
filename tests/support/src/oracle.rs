@@ -41,7 +41,7 @@
 //! task that fixes it.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -467,13 +467,71 @@ impl Run {
     }
 
     pub(crate) fn streams(&self) -> (Vec<u8>, Vec<u8>) {
-        let read = |path: &PathBuf| {
-            let bytes = std::fs::read(path).unwrap_or_default();
-            let _ = std::fs::remove_file(path);
-            bytes
-        };
-        (read(&self.stdout), read(&self.stderr))
+        (
+            read_tool_stdout(&self.stdout),
+            read_tool_stderr(&self.stderr),
+        )
     }
+}
+
+/// The most of a tool's stdout a test is handed. What a test parses is a
+/// report far smaller than this; a file's bytes belong in a file.
+pub const STDOUT_LIMIT: u64 = 8 << 20;
+
+/// How much of each end of a longer stderr a test is handed.
+pub const STDERR_END: u64 = 64 << 10;
+
+/// A tool's stdout from the file it was captured in, which is then removed.
+/// Empty when the tool left none.
+///
+/// # Panics
+///
+/// Past [`STDOUT_LIMIT`], naming the file, which is kept: part of a report
+/// parses as a different report, so none of it is handed on.
+#[doc(hidden)]
+#[track_caller]
+pub fn read_tool_stdout(path: &Path) -> Vec<u8> {
+    let len = std::fs::metadata(path).map_or(0, |file| file.len());
+    assert!(
+        len <= STDOUT_LIMIT,
+        "a tool printed {len} bytes of stdout, past the {STDOUT_LIMIT} a test holds; \
+         all of it is in {}. Send the tool's output to a file and read that in pieces.",
+        path.display()
+    );
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let _ = std::fs::remove_file(path);
+    bytes
+}
+
+/// A tool's stderr from the file it was captured in: all of it, and the file
+/// removed, up to twice [`STDERR_END`]; past that its two ends around a line
+/// saying what was left out, and the file kept. A checker's report grows
+/// with what it finds.
+#[doc(hidden)]
+pub fn read_tool_stderr(path: &Path) -> Vec<u8> {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map_or(0, |file| file.len());
+    let mut bytes = Vec::new();
+    if len <= 2 * STDERR_END {
+        let _ = file.read_to_end(&mut bytes);
+        let _ = std::fs::remove_file(path);
+        return bytes;
+    }
+    let _ = (&mut file).take(STDERR_END).read_to_end(&mut bytes);
+    bytes.extend_from_slice(
+        format!(
+            "\n[... {} bytes left out; all of it is in {} ...]\n",
+            len - 2 * STDERR_END,
+            path.display()
+        )
+        .as_bytes(),
+    );
+    if file.seek(SeekFrom::Start(len - STDERR_END)).is_ok() {
+        let _ = file.read_to_end(&mut bytes);
+    }
+    bytes
 }
 
 /// The encoding the guest's `base64 -d` reads, spelled out here rather
