@@ -142,7 +142,7 @@ fn run(image: &str, script: &str, expectation: MountExpectation) -> Output {
     }
 }
 
-/// The guest side: copy in, mount, run, unmount.
+/// The guest side: stage a shared image if needed, mount, run, unmount.
 ///
 /// Every step is checked, and the unmount happens on every path — a loop
 /// device left attached to an image the next test rewrites is a failure
@@ -155,6 +155,19 @@ fn run(image: &str, script: &str, expectation: MountExpectation) -> Output {
 /// an image it should have rejected. `mount`'s own message is what the
 /// caller reads out of stderr.
 fn guest_script(image: &str, script: &str, expectation: MountExpectation, run: &Run) -> String {
+    // Scratch on the guest's own disk is already a suitable read-only loop
+    // backing file. Images reached through the host share still need staging.
+    let local_image = crate::oracle::in_guest()
+        && std::path::Path::new(image)
+            .canonicalize()
+            .is_ok_and(|path| path.starts_with(crate::GUEST_SCRATCH));
+    let stage = if local_image {
+        ""
+    } else {
+        r#"cp --reflink=always -- "$IMG" "$work/image" 2>/dev/null ||
+    cp --sparse=always -- "$IMG" "$work/image"
+loop_image="$work/image""#
+    };
     let body = match expectation {
         MountExpectation::Succeeds => format!(
             r#"mount -t erofs -o ro "$loop" "$mnt"
@@ -196,8 +209,9 @@ IMG={image}
 work="$(mktemp -d /var/tmp/fs-erofs-kernel.XXXXXX)"
 mnt="$work/mnt"
 mkdir -p "$mnt"
-cp --sparse=always "$IMG" "$work/image"
-loop="$(losetup --find --show --read-only "$work/image")"
+loop_image="$IMG"
+{stage}
+loop="$(losetup --find --show --read-only -- "$loop_image")"
 cleanup() {{
     mountpoint -q "$mnt" && umount "$mnt" || true
     losetup -d "$loop" 2>/dev/null || true

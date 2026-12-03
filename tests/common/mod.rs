@@ -374,6 +374,7 @@ pub fn build_with_mkfs_erofs_from(args: &[&str], source: impl FnOnce(&Path)) -> 
             args, result.status_code, result.stderr, result.stdout
         );
     }
+    std::fs::remove_dir_all(&src).expect("retire mkfs.erofs source tree");
     DiskImage::adopt(img, dir)
 }
 

@@ -369,19 +369,25 @@ fn the_tool_and_the_library_build_the_same_tree() {
 #[cfg(target_os = "linux")]
 #[test]
 fn mkfs_builds_an_image_larger_than_its_address_space_limit() {
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
 
     const LIMIT_KIB: u64 = 32 * 1024;
+    const SIZE: u64 = 96 * 1024 * 1024;
     let work = tempfile::tempdir().unwrap();
     let src = work.path().join("large.bin");
     let img = work.path().join("large.erofs");
-    // Repeat across blocks, but keep adjacent blocks incompressible for LZ4.
+    // Leave one hole per four chunks. The remaining 72 MiB stays
+    // incompressible for LZ4, so both outputs still exceed twice the limit.
     let chunk = pattern(64 * 1024, 355);
+    let stride = chunk.len() as u64;
     let mut source = std::fs::File::create(&src).unwrap();
-    for _ in 0..(96 * 1024 * 1024 / chunk.len()) {
-        source.write_all(&chunk).unwrap();
+    source.set_len(SIZE).unwrap();
+    for index in 0..SIZE / stride {
+        if index % 4 != 0 {
+            source.seek(SeekFrom::Start(index * stride)).unwrap();
+            source.write_all(&chunk).unwrap();
+        }
     }
-    let size = source.metadata().unwrap().len();
     drop(source);
 
     for flags in [&[][..], &["-zlz4"][..]] {
@@ -405,10 +411,11 @@ fn mkfs_builds_an_image_larger_than_its_address_space_limit() {
 
         let fs = open_image_path(&img);
         let inode = fs.lookup_path("/large.bin").unwrap();
-        assert_eq!(inode.size, size);
+        assert_eq!(inode.size, SIZE);
         let mut last = vec![0; chunk.len()];
-        fs.read_file(&inode, size - last.len() as u64, &mut last)
-            .unwrap();
+        fs.read_file(&inode, SIZE - stride, &mut last).unwrap();
         assert_eq!(last, chunk);
+        fs.read_file(&inode, 4 * stride, &mut last).unwrap();
+        assert!(last.iter().all(|&byte| byte == 0));
     }
 }
