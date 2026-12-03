@@ -9,7 +9,7 @@ on:
       - "benches/**"
       - "src/**"
       - "scripts/bench-real-erofs-lz4hc.sh"
-      - "scripts/ci-ensure-build-essential.sh"
+      - "scripts/ci-ensure-packages.sh"
       - "tests/fixtures/download-android-erofs.sh"
       - "tests/scripts/android-tree-manifest.py"
       - ".github/workflows/real-erofs-performance.yml"
@@ -46,9 +46,9 @@ jobs:
         # /usr/bin/time. The hosted image has it; a self-hosted Linux
         # runner may not, and the benchmark refused to run there.
         if: runner.environment == 'self-hosted'
-        run: test -x /usr/bin/time || { sudo apt-get update -qq && sudo apt-get install -y -qq time; }
+        run: test -x /usr/bin/time || bash scripts/ci-ensure-packages.sh time
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -58,7 +58,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Install EROFS oracle tools
-        run: sudo apt-get update && sudo apt-get install --yes erofs-utils jq
+        run: bash scripts/ci-ensure-packages.sh erofs-utils jq
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.

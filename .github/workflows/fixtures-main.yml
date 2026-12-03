@@ -83,7 +83,7 @@ jobs:
           echo "good=$good" >> "$GITHUB_OUTPUT"
       - name: C toolchain for the gated runner
         if: steps.whole.outputs.good != 'true'
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         if: steps.whole.outputs.good != 'true'
         run: scripts/ci-install-chore.sh

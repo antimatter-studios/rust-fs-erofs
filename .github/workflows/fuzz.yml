@@ -56,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
 
       # No rust-fs-core checkout: the fuzz crate takes core from crates.io
       # at the exact release fuzz/Cargo.toml pins, the same one the parent

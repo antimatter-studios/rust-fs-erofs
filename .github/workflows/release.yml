@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
 
       - name: Install chore
         run: scripts/ci-install-chore.sh
@@ -197,7 +197,7 @@ jobs:
         with:
           persist-credentials: false
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh build-essential
 
       - name: Install chore
         run: scripts/ci-install-chore.sh
