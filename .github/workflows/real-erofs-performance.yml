@@ -9,6 +9,7 @@ on:
       - "benches/**"
       - "src/**"
       - "scripts/bench-real-erofs-lz4hc.sh"
+      - "scripts/ci-ensure-build-essential.sh"
       - "tests/fixtures/download-android-erofs.sh"
       - "tests/scripts/android-tree-manifest.py"
       - ".github/workflows/real-erofs-performance.yml"
@@ -47,11 +48,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: test -x /usr/bin/time || { sudo apt-get update -qq && sudo apt-get install -y -qq time; }
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings

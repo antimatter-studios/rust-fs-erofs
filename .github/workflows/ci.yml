@@ -236,11 +236,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's
         # checksums: the siblings, the tools and the tests all come
@@ -384,11 +380,7 @@ jobs:
           echo "good=$good" >> "$GITHUB_OUTPUT"
       - name: C toolchain for the gated runner
         if: steps.whole.outputs.good != 'true'
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         if: steps.whole.outputs.good != 'true'
         run: scripts/ci-install-chore.sh
@@ -451,11 +443,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -561,11 +549,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -644,11 +628,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -944,11 +924,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
