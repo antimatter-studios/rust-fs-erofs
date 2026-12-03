@@ -64,7 +64,7 @@ EOF
 chmod +x "$work/bin/runner-gate"
 query 'step("report-gate", "pick")["run"]' >"$work/pick.sh" || die "no gate step"
 
-for ref in refs/heads/main:ryzen-linux-x64 refs/pull/1/merge:ubuntu-24.04; do
+for ref in refs/heads/main:homelab-linux-x64 refs/pull/1/merge:ubuntu-24.04; do
     : >"$work/output"
     GITHUB_REF="${ref%:*}" GITHUB_OUTPUT="$work/output" bash -e "$work/pick.sh"
     got="$(cat "$work/output")"

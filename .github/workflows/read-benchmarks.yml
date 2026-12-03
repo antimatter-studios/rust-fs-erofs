@@ -41,7 +41,7 @@ jobs:
         # takes the gate's GitHub-hosted fallback: it queues for ours.
         run: |
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            echo "runner=ryzen-linux-x64" >> "$GITHUB_OUTPUT"
+            echo "runner=homelab-linux-x64" >> "$GITHUB_OUTPUT"
           else
             runner-gate pick linux-x64
           fi
