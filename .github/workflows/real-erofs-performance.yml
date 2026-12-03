@@ -9,6 +9,7 @@ on:
       - "benches/**"
       - "src/**"
       - "scripts/bench-real-erofs-lz4hc.sh"
+      - "scripts/ci-ensure-build-essential.sh"
       - "tests/fixtures/download-android-erofs.sh"
       - "tests/scripts/android-tree-manifest.py"
       - ".github/workflows/real-erofs-performance.yml"
