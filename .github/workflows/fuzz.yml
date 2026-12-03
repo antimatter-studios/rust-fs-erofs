@@ -56,11 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
+        run: bash scripts/ci-ensure-build-essential.sh
 
       # No rust-fs-core checkout: the fuzz crate takes core from crates.io
       # at the exact release fuzz/Cargo.toml pins, the same one the parent
