@@ -207,7 +207,7 @@ rust-fs-erofs doctor --text
 
 A result is JSON on stdout (`--text` for people); a failure is `{"error": "...", "code": N}` on stderr, `N` being the exit status: 1 failed, 2 the command line was wrong, 3 the tool cannot do that (`mkfs.erofs --label` is refused until the builder takes a volume name). `--version` prints `<tool> (rust-fs-erofs) <version>`.
 
-`fs.erofs` accepts `write PATH [--at BYTES]`, `mkdir PATH [--parents]`
+`fs.erofs` accepts `write PATH [--at BYTES] [--atomic]`, `mkdir PATH [--parents]`
 (`-p`), `rm PATH`, `rmdir PATH`, `mv SOURCE PATH`,
 `ln [-s|--symbolic] TARGET PATH`, `truncate PATH BYTES`, `set KEY VALUE`
 and `resize SIZE [--force]`. Every mutation answers "EROFS is read-only"
