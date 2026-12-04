@@ -1673,7 +1673,7 @@ fn write_legacy_lz4<'a, W: Write + Seek>(
 ) -> Result<PlanKind<'a>> {
     let size = content.size();
     let mut pclusters = Vec::new();
-    let (entries, blocks) = collate_compressed_pclusters(
+    let (mut entries, blocks) = collate_compressed_pclusters(
         content,
         CompressedAlgo::Lz4,
         0,
@@ -1690,6 +1690,21 @@ fn write_legacy_lz4<'a, W: Write + Seek>(
             Ok(())
         },
     )?;
+
+    // A PLAIN head at EOF bounds decompression on older kernels when
+    // the last pcluster spills into a partial block. Only one-block
+    // pclusters come through here, so the final NONHEAD cannot carry
+    // a multi-block pcluster's block count.
+    let tail = size % out.bs;
+    if let Some(last) = entries.last_mut() {
+        if tail != 0 && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD {
+            *last = LclusterIndexEntry {
+                cluster_type: Z_EROFS_LCLUSTER_TYPE_PLAIN,
+                clusterofs_or_delta0: tail as u16,
+                pcluster_idx: pclusters.len() as u32,
+            };
+        }
+    }
 
     let end = body.body_size + body.xattr_bytes.len() as u64;
     body.zmap_bytes = end.next_multiple_of(8) - end
@@ -3876,6 +3891,9 @@ fn encode_zmap_trailer(n: &PlanNode, addrs: &[u32], body_end: u64, blkszbits: u8
         CompressedAlgo::Deflate => 2,
     };
     debug_assert_eq!(addrs.len(), pclusters.len());
+    // A head's block: its pcluster's, or 0 for the head at the end of a
+    // file (`pcluster_idx` one past the last), which has none.
+    let head_addr = |idx: u32| addrs.get(idx as usize).copied().unwrap_or(0);
 
     let has_inline = ztailpacking_inline.is_some();
     let idata_size: u16 = ztailpacking_inline
@@ -3934,7 +3952,7 @@ fn encode_zmap_trailer(n: &PlanNode, addrs: &[u32], body_end: u64, blkszbits: u8
                     };
                     (0u16, delta0 | (delta1[i] as u32) << 16)
                 } else {
-                    let blkaddr = addrs[entry.pcluster_idx as usize];
+                    let blkaddr = head_addr(entry.pcluster_idx);
                     (entry.clusterofs_or_delta0, blkaddr)
                 };
                 let bytes = encode_lcluster_index(entry.cluster_type, clusterofs, u);

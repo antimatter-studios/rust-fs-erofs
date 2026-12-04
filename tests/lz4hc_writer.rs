@@ -27,7 +27,7 @@ fn options() -> BuildOptions {
 /// Text that compresses about as well as a configuration file or a
 /// script does: words from a small vocabulary, in an order that repeats
 /// only loosely.
-fn text(len: usize, seed: u64) -> Vec<u8> {
+pub(crate) fn text(len: usize, seed: u64) -> Vec<u8> {
     const WORDS: [&str; 16] = [
         "system", "vendor", "service", "class", "user", "group", "oneshot", "disabled", "socket",
         "property", "trigger", "start", "write", "chmod", "0755", "/data",

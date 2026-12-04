@@ -22,6 +22,7 @@ mod cli_fs_oracle;
 mod cli_import;
 mod cli_listing;
 mod cli_ls_recursive_kernel;
+mod cli_mkfs_eof_index;
 mod cli_mkfs_kernel;
 mod cli_mkfs_oracle;
 mod cli_output_hard_link;
