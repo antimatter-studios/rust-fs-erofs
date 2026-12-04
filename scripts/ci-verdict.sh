@@ -27,6 +27,11 @@
 # HEAVY_NOW=false a HEAVY_JOBS job that was cancelled is accepted like one
 # that was skipped; any other cancelled job is still a failure. HEAVY_NOW
 # defaults to HEAVY.
+#
+# REUSE_RUN is set only on a push to main whose tree the merge queue already
+# passed (scripts/ci-reuse-queue-result.sh): the URL of the run reused. Then
+# every job may be skipped except the ones that decided it (REUSE_KEEP), and
+# the verdict names the run. A failed or cancelled job still fails it.
 set -euo pipefail
 
 [ $# -eq 0 ] || { echo "usage: ci-verdict.sh < needs.json" >&2; exit 2; }
@@ -50,6 +55,29 @@ heavy_jobs="${HEAVY_JOBS:-}"
   { echo "::error::ci-verdict.sh: HEAVY is false and HEAVY_JOBS names no job"; exit 1; }
 command -v jq >/dev/null || { echo "::error::ci-verdict.sh: jq is required"; exit 1; }
 needs="$(cat)"
+reuse_run="${REUSE_RUN:-}"
+if [ -n "$reuse_run" ]; then
+  case "$reuse_run" in
+    https://github.com/*/actions/runs/[0-9]*) ;;
+    *) echo "::error::ci-verdict.sh: REUSE_RUN is '$reuse_run', not a run's URL"; exit 1 ;;
+  esac
+  echo "$needs" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+  bad="$(echo "$needs" | jq -r --arg keep "${REUSE_KEEP:-changes-gate changes}" '
+    ($keep | split(" ") | map(select(. != ""))) as $keep
+    | [to_entries[]
+       | select(.value.result != "success"
+                and (.value.result != "skipped" or (.key | IN($keep[]))))
+       | .key] | join(", ")')"
+  if [ -n "$bad" ]; then
+    echo "::error::not green: $bad (failed, cancelled, or skipped where it must run)"
+    exit 1
+  fi
+  msg="the merge queue already passed this tree: reusing $reuse_run"
+  echo "::notice::$msg"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+  echo "all required jobs succeeded or were reused"
+  exit 0
+fi
 echo "$needs" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
 echo "code changed: $code"
 echo "full suite: $heavy at the start, $heavy_now now${heavy_jobs:+ (heavy jobs: $heavy_jobs)}"

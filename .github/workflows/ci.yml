@@ -63,6 +63,10 @@ name: CI
 #                the jobs that boot the VM or read its fixtures.
 #   ci-ok        the one required check: green only when every job above
 #                ran and succeeded (failed, cancelled OR skipped fails it).
+#   REUSE        a push to main whose git tree a green merge_group run of this
+#                workflow already tested runs only changes and ci-ok, which
+#                names the run it reuses (scripts/ci-reuse-queue-result.sh).
+#                Identical tree only; anything else runs every leg.
 #
 # WHAT IS NO LONGER HERE. A 604-line source build of erofs-utils 1.9.1 on
 # the runner, in two jobs; a `validate mkfs_erofs (fsck.erofs strict)` job
@@ -118,10 +122,12 @@ env:
   FLTH_SHARED_MEMORY: 2G
   # Declare conditional jobs to core's static ci-gate contract. This permits
   # their scheduling condition only -- fixtures is skipped for a change to
-  # documentation alone, and the heavy jobs below on a lower layer of a
-  # stack -- and ci-ok still needs every job and rejects failures,
-  # cancellations and any other skip (scripts/ci-verdict.sh).
-  CI_GATE_NON_GATING: "fixtures cli-windows-x86_64 cli-windows-arm64 fixtures-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate"
+  # documentation alone, the heavy jobs below on a lower layer of a stack,
+  # and every job but changes on a push to main that reuses the merge queue's
+  # green run of the same tree (scripts/ci-reuse-queue-result.sh) -- and ci-ok
+  # still needs every job and rejects failures, cancellations and any other
+  # skip (scripts/ci-verdict.sh).
+  CI_GATE_NON_GATING: "fixtures cli-windows-x86_64 cli-windows-arm64 fixtures-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks below-gate below"
   # FULL SUITE ON THE TOP OF A STACK, FAST CHECKS BELOW (owner-approved
   # trial, 2026-11-20). The jobs that run only when the changes job says
   # `heavy` (scripts/ci-heavy.sh): the merge queue, a push to main, a manual
@@ -154,14 +160,18 @@ jobs:
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
-    # Reading which pull requests are stacked on this one, and its labels.
+    # Reading which pull requests are stacked on this one, and its labels;
+    # and, for a push to main, the merge queue's runs.
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       code: ${{ steps.c.outputs.code }}
       heavy: ${{ steps.h.outputs.heavy }}
       top: ${{ steps.h.outputs.top }}
+      reuse: ${{ steps.r.outputs.reuse }}
+      reuse_run: ${{ steps.r.outputs.reuse_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -225,9 +235,30 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci-heavy.sh >> "$GITHUB_OUTPUT"
+      # A PUSH TO MAIN REUSES THE MERGE QUEUE'S GREEN RUN OF THE SAME TREE.
+      # The queue ran every leg on exactly this tree; running them again on
+      # main proved nothing new. Only an identical tree (`HEAD^{tree}`, which
+      # holds this workflow file) counts, and a push that changes a key of
+      # the caches main saves runs in full (scripts/ci-reuse-queue-result.sh).
+      # Every other event, and every doubt, is a full run. On reuse every job
+      # below skips, and ci-ok passes naming the run it reuses.
+      - name: Did the merge queue already pass this tree?
+        id: r
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ci.yml
+          CHANGED: changed.txt
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-reuse-queue-result.sh >> "$GITHUB_OUTPUT"
 
   unit-gate:
     needs: changes
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -243,6 +274,7 @@ jobs:
     # how scripts/ci-cancel-below.sh brings a layer's fast checks back after
     # cancelling its full run. It runs whatever changes says.
     needs: [changes, unit-gate]
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -292,6 +324,7 @@ jobs:
           command -v jq >/dev/null || bash scripts/ci-ensure-packages.sh jq
           bash tests/scripts/ci-verdict.sh
           bash tests/scripts/ci-heavy.sh
+          bash tests/scripts/ci-reuse-queue-result.sh
           bash tests/scripts/ci-cancel-below.sh
       - name: A signal to scripts/test.sh alone stops the run
         # Here because the shell tier runs after every test tier, and some of
@@ -340,7 +373,7 @@ jobs:
 
   fixtures-gate:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -353,7 +386,7 @@ jobs:
   fixtures:
     name: fixtures (harness VM, x86_64 KVM)
     needs: [changes, fixtures-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
@@ -638,7 +671,7 @@ jobs:
   # meets the symlink it is meant to leave out.
   cli-windows-x86_64-gate:
     needs: [changes]
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -651,7 +684,7 @@ jobs:
   cli-windows-x86_64:
     name: cli (Windows windows-x86_64, the release zip's tools on PATH)
     needs: [changes, cli-windows-x86_64-gate]
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -741,7 +774,7 @@ jobs:
 
   cli-windows-arm64-gate:
     needs: [changes]
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -754,7 +787,7 @@ jobs:
   cli-windows-arm64:
     name: cli (Windows windows-arm64, the release zip's tools on PATH)
     needs: [changes, cli-windows-arm64-gate]
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -843,6 +876,7 @@ jobs:
   # never reports at all.
   checks-gate:
     needs: changes
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -860,6 +894,7 @@ jobs:
     # Needs changes so that re-running changes re-runs it
     # (scripts/ci-cancel-below.sh).
     needs: [changes, checks-gate]
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.checks-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -965,6 +1000,7 @@ jobs:
 
   below-gate:
     needs: changes
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -983,6 +1019,7 @@ jobs:
   below:
     name: stack (stop the full run of the layer below)
     needs: [changes, below-gate]
+    if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.below-gate.outputs.runner }}
     timeout-minutes: 10
     permissions:
@@ -1053,4 +1090,8 @@ jobs:
           # top has cancelled this run's heavy jobs, which are then accepted
           # as cancelled by design (scripts/ci-cancel-below.sh).
           HEAVY_NOW: ${{ steps.now.outputs.heavy }}
+          # A push to main whose tree the merge queue already passed: the run
+          # reused, and every job but changes and the gates' own is skipped
+          # by design (scripts/ci-reuse-queue-result.sh).
+          REUSE_RUN: ${{ needs.changes.outputs.reuse == 'true' && needs.changes.outputs.reuse_run || '' }}
         run: echo "$NEEDS" | bash scripts/ci-verdict.sh
