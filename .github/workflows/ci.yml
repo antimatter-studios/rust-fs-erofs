@@ -89,6 +89,7 @@ on:
   # its review-bot ticks, so it reads as verified. Stacked pull requests
   # are how work arrives here.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -133,6 +134,7 @@ env:
 
 jobs:
   changes-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -151,6 +153,7 @@ jobs:
   # (test, test-arm64) run only when the answer is true, and
   # ci-ok accepts their skip when, and only when, it is false.
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -1008,7 +1011,7 @@ jobs:
 
   ci-ok-gate:
     needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -1020,7 +1023,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     # Asking ci-heavy.sh again, below.

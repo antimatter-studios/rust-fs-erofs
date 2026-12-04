@@ -2,6 +2,7 @@ name: EROFS read benchmarks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - ".github/workflows/read-benchmarks.yml"
@@ -30,6 +31,7 @@ env:
 
 jobs:
   report-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -47,6 +49,7 @@ jobs:
           fi
 
   report:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: report-gate
     runs-on: ${{ needs.report-gate.outputs.label }}
     timeout-minutes: 30

@@ -863,7 +863,7 @@ tasks:
     # line. ci.yml runs the same script as its own step, because CI does
     # not call chore.
     cmds:
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
       - cargo fmt --check
       - bash ../rust-fs-core/scripts/agents-core-check.sh
       - bash ../rust-fs-core/scripts/changelog-check.sh
@@ -938,4 +938,4 @@ tasks:
     # floor the gate itself enforces -- so the suite could satisfy its floor
     # partly by checking its own CI config.
     cmds:
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
