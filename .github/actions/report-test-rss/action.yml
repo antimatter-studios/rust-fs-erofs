@@ -1,0 +1,10 @@
+name: Report peak test RSS
+description: Publish the ten largest peak RSS readings of the Cargo test programs in the job summary.
+# A reporter, like list-test-outcomes: it runs after a failed test step,
+# which is when the readings matter, and it decides nothing. A `uses:` step
+# may carry `if: !cancelled()`; a `run:` step in a gated job may not (#264).
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python3 scripts/test-rss.py summary

@@ -316,7 +316,7 @@ jobs:
         run: cargo package --no-verify
       - name: Report peak test RSS
         if: ${{ !cancelled() }}
-        run: python3 scripts/test-rss.py summary
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -525,7 +525,7 @@ jobs:
         run: chore test
       - name: Report peak test RSS
         if: ${{ !cancelled() }}
-        run: python3 scripts/test-rss.py summary
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -614,7 +614,7 @@ jobs:
         run: chore test:images
       - name: Report peak test RSS
         if: ${{ !cancelled() }}
-        run: python3 scripts/test-rss.py summary
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -964,7 +964,7 @@ jobs:
         run: cargo test --locked --lib --no-default-features
       - name: Report peak test RSS
         if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
-        run: python3 scripts/test-rss.py summary
+        uses: ./.github/actions/report-test-rss
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
         with:

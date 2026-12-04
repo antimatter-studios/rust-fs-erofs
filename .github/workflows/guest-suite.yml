@@ -188,7 +188,7 @@ jobs:
         run: chore test:vm -- --record-rss
       - name: Report peak test RSS
         if: ${{ !cancelled() }}
-        run: python3 scripts/test-rss.py summary
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
