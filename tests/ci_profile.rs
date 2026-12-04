@@ -957,9 +957,12 @@ fn assert_unconditional(job: &Yaml, name: &str, workflow: &str) {
 /// documentation alone; joined, in the owner-approved trial of 2026-11-20,
 /// with `needs.changes.outputs.heavy == 'true'`, so a lower layer of a
 /// stack skips it and the top layer, a `full-ci` layer and the merge queue
-/// run it (scripts/ci-heavy.sh). ci-ok accepts those skips only. A
-/// condition on the event or a profile is refused, as are any other
-/// condition and `continue-on-error`.
+/// run it (scripts/ci-heavy.sh). Each may also be joined, or replaced,
+/// by `needs.changes.outputs.reuse != 'true'`, so a push to main whose
+/// tree a green merge queue run already tested skips it, and ci-ok names
+/// the run it reuses (scripts/ci-reuse-queue-result.sh). ci-ok accepts
+/// those skips only. A condition on the event or a profile is refused,
+/// as are any other condition and `continue-on-error`.
 fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, workflow: &str) {
     let keys = keys_of(job);
     assert!(
@@ -967,12 +970,19 @@ fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, wor
         "{workflow} jobs.{name} must not be allowed to fail"
     );
     if let Some(condition) = field(job, "if") {
-        let allowed = [
+        const REUSE: &str = "needs.changes.outputs.reuse != 'true'";
+        let skips = [
             "needs.changes.outputs.code == 'true'",
             "needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'",
         ];
+        let allowed: Vec<String> = std::iter::once(REUSE.to_string())
+            .chain(skips.iter().map(|c| c.to_string()))
+            .chain(skips.iter().map(|c| format!("{c} && {REUSE}")))
+            .collect();
         assert!(
-            condition.as_str().is_some_and(|c| allowed.contains(&c)),
+            condition
+                .as_str()
+                .is_some_and(|c| allowed.iter().any(|a| a == c)),
             "{workflow} jobs.{name} may be skipped only for a change to documentation alone, \
              or on a lower layer of a stack; it carries `if: {condition:?}`"
         );
@@ -1247,7 +1257,14 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
 
     // jobs.unit
     let unit = job(&document, "unit", &path);
-    assert_unconditional(unit, "unit", "ci.yml");
+    // Unit runs for every change, documentation too; it is skipped only on a
+    // push to main whose tree a green merge queue run already tested.
+    assert_eq!(
+        field(unit, "if").and_then(Yaml::as_str),
+        Some("needs.changes.outputs.reuse != 'true'"),
+        "ci.yml jobs.unit may be skipped only when the merge queue already passed this tree"
+    );
+    assert_unconditional_or_skipped_for_documentation(unit, "unit", "ci.yml");
     assert!(
         runs_chore(steps_of(unit, "unit"), "test:unit"),
         "jobs.unit must run `chore test:unit`"

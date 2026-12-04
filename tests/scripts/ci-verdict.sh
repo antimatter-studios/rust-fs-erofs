@@ -83,6 +83,33 @@ needs "" success | CODE=true bash scripts/ci-verdict.sh >/dev/null 2>&1 && bad "
 verdict red   bogus "" success
 echo '{}' | CODE=true bash scripts/ci-verdict.sh extra >/dev/null 2>&1 && bad "an argument is refused" || ok
 
+# A PUSH TO MAIN REUSING THE MERGE QUEUE'S GREEN RUN OF THE SAME TREE
+# (scripts/ci-reuse-queue-result.sh): every job but changes may be skipped, and
+# nothing may fail or be cancelled.
+R=https://github.com/o/r/actions/runs/42
+reuse() { # want over res [reuse run]
+  local want="$1" over="$2" res="$3" run="${4-$R}" got
+  needs "$over" "$res" | CODE=true HEAVY=true HEAVY_JOBS="$HEAVY_JOBS" REUSE_RUN="$run" \
+    bash scripts/ci-verdict.sh >/dev/null 2>&1
+  got=$?
+  if { [ "$want" = green ] && [ $got -eq 0 ]; } || { [ "$want" = red ] && [ $got -ne 0 ]; }; then ok
+  else bad "reuse=$run [$over]=$res: wanted $want, exit $got"; fi
+}
+SKIPPED_ON_REUSE="$(for j in $JOBS; do case "$j" in changes-gate|changes) ;; *) printf '%s ' "$j" ;; esac; done)"
+reuse green "$SKIPPED_ON_REUSE" skipped
+reuse green "" success
+reuse red   "changes" skipped
+reuse red   "changes-gate" skipped
+for j in $JOBS; do
+  reuse red "$j" failure
+  reuse red "$j" cancelled
+done
+reuse red "$SKIPPED_ON_REUSE" skipped "not-a-url"
+reuse red "$SKIPPED_ON_REUSE" skipped ""          # no reuse: the skips are failures again
+out="$(needs "$SKIPPED_ON_REUSE" skipped | CODE=true HEAVY=true HEAVY_JOBS="$HEAVY_JOBS" REUSE_RUN="$R" \
+  bash scripts/ci-verdict.sh 2>&1)"
+case "$out" in *"reusing $R"*) ok ;; *) bad "the verdict names the run it reuses" ;; esac
+
 # The workflow: ci-ok judges with the script, the unit job runs this test,
 # and no job is gated on the event itself: which legs a pull request runs is
 # decided by scripts/ci-heavy.sh alone, and the merge queue runs them all.
