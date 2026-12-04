@@ -153,7 +153,6 @@ jobs:
   # (test, test-arm64) run only when the answer is true, and
   # ci-ok accepts their skip when, and only when, it is false.
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
