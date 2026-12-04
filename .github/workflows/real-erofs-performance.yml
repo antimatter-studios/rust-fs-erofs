@@ -3,6 +3,7 @@ name: real EROFS performance
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -25,6 +26,7 @@ env:
 
 jobs:
   benchmark-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -35,6 +37,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   benchmark:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: real Android partition build comparison
     needs: benchmark-gate
     runs-on: ${{ needs.benchmark-gate.outputs.runner }}

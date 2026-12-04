@@ -91,9 +91,40 @@ grep -q 'bash scripts/ci-verdict.sh' "$wf" && ok || bad "ci-ok judges with ci-ve
 grep -q 'bash tests/scripts/ci-verdict.sh' "$wf" && ok || bad "the unit job runs this test"
 grep -q '^  workflow_dispatch:' "$wf" && ok || bad "ci.yml has a workflow_dispatch trigger"
 grep -q '^  pull_request:' "$wf" && ok || bad "ci.yml runs on pull_request"
-n="$(grep -cE "^\s+if:.*(profile|github\.event_name)" "$wf")"
-[ "$n" -eq 0 ] && ok || bad "no job or step is gated on a profile or the event (found $n)"
+# One exception, the draft switch (owner, 2026-12-04): a draft pull request
+# takes no runner, and ready_for_review starts the full pipeline. It skips the
+# whole run, never one leg, so it is allowed only as this exact job-level
+# condition -- on the root job and on the always() jobs that would otherwise
+# start without it -- and is true on every event but a draft pull request.
+# Every other event or profile condition, on a job or a step, still counts.
+READY_PR="github.event_name != 'pull_request' || !github.event.pull_request.draft"
+event_gates() { # file -> lines gated on a profile or the event, the draft switch aside
+  grep -E "^\s+if:.*(profile|github\.event_name)" "$1" \
+    | grep -vxF -e "    if: $READY_PR" -e "    if: ($READY_PR) && always()" \
+    | wc -l
+}
+n="$(event_gates "$wf")"
+[ "$n" -eq 0 ] && ok || bad "no job or step is gated on a profile or the event, the draft switch aside (found $n)"
+grep -qxF "    if: $READY_PR" "$wf" && ok || bad "ci.yml's root job carries the draft switch"
+# The exception is that guard and nothing near it.
+gate_case() { # want condition
+  local f; f="$(mktemp)"
+  printf 'jobs:\n  a:\n%s\n' "$2" > "$f"
+  local got; got="$(event_gates "$f")"; rm -f "$f"
+  if { [ "$1" = allowed ] && [ "$got" -eq 0 ]; } || { [ "$1" = counted ] && [ "$got" -ne 0 ]; }; then ok
+  else bad "event gate [$2]: wanted $1, found $got"; fi
+}
+gate_case allowed "    if: $READY_PR"
+gate_case allowed "    if: ($READY_PR) && always()"
+gate_case counted "        if: $READY_PR"                                   # on a step
+gate_case counted "    if: github.event_name == 'pull_request'"
+gate_case counted "    if: github.event_name != 'pull_request'"
+gate_case counted "    if: github.event_name == 'merge_group' && always()"
+gate_case counted "    if: ($READY_PR) && needs.changes.outputs.heavy == 'true'"
+gate_case counted "    if: $READY_PR && always()"                          # unparenthesised: || binds looser
+gate_case counted "    if: (github.event_name != 'pull_request') && always()"
+gate_case counted "    if: inputs.profile == 'quick'"
 [ ! -e scripts/ci-profile.sh ] && ok || bad "scripts/ci-profile.sh is gone, so nothing can choose a quick profile"
 
 [ "$fail" -eq 0 ] || { printf 'ci-verdict: %d passed, %d failed\n' "$pass" "$fail"; exit 1; }
-echo "ci-verdict.sh: all checks passed"
+echo "ci-verdict.sh: all $pass checks passed"
