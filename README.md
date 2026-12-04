@@ -392,8 +392,9 @@ on 2026-11-20, only the **top** of the stack runs the full suite on its
 pull request; every layer below it runs the fast checks (fmt, clippy, the
 unit tier, the CLI, semver, the shell guards). The full suite is the
 harness-VM fixtures and everything that reads them (oracle and kernel tiers,
-aarch64, the suite in the guest), the LZ4HC benchmark and the Windows CLI
-legs. `scripts/ci-heavy.sh` decides:
+aarch64), the LZ4HC benchmark and the Windows CLI
+legs. The suite in the guest (`chore test:vm`) runs weekly in
+`guest-suite.yml` instead. `scripts/ci-heavy.sh` decides:
 
 - the merge queue, a push to `main` and a manual run always run everything,
   so nothing reaches `main` less tested than before;
