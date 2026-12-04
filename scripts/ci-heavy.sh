@@ -9,7 +9,7 @@
 # suite on its TOP layer only. Every layer runs the fast tier (fmt, clippy,
 # unit, the CLI, semver, the shell guards); the heavy jobs -- the fixtures
 # built in the harness VM and everything that reads them (the oracle and
-# kernel tiers on x86_64, the aarch64 tiers, the suite in the guest), the
+# kernel tiers on x86_64, the aarch64 tiers), the
 # LZ4HC benchmark and the Windows CLI legs -- run when this says true:
 #
 #   * the merge queue, a push to main or a tag, a manual run: always. The

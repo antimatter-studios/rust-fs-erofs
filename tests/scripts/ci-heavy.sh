@@ -76,7 +76,7 @@ for job in fixtures cli-windows-x86_64 cli-windows-arm64; do
   awk -v j="  $job:" '$0 == j {f=1; next} f && /^  [a-z]/ {f=0} f' "$wf" |
     grep "needs.changes.outputs.heavy == 'true'" >/dev/null && ok || bad "$job is gated on heavy"
 done
-for job in test test-arm64 suite-in-vm; do
+for job in test test-arm64; do
   awk -v j="  $job:" '$0 == j {f=1; next} f && /^  [a-z]/ {f=0} f' "$wf" |
     grep '^    needs: \[fixtures' >/dev/null && ok || bad "$job needs fixtures, so it is skipped with it"
 done
