@@ -3845,11 +3845,15 @@ mod merge_group_planner_runs {
         (root, repo)
     }
 
-    fn commit_change(repo: &Path, file: &str) -> String {
-        std::fs::write(repo.join(file), "changed\n").unwrap();
+    fn commit_contents(repo: &Path, file: &str, contents: &str) -> String {
+        std::fs::write(repo.join(file), contents).unwrap();
         git(repo, &["add", "-A"]);
         git(repo, &["commit", "-q", "-m", "head"]);
         git(repo, &["rev-parse", "HEAD"])
+    }
+
+    fn commit_change(repo: &Path, file: &str) -> String {
+        commit_contents(repo, file, "changed\n")
     }
 
     /// Runs the step body, returning (exit success, GITHUB_OUTPUT, changed.txt).
@@ -3919,7 +3923,7 @@ mod merge_group_planner_runs {
     fn a_documentation_only_merge_group_is_classified_as_no_code() {
         let (root, repo) = sandbox("docs");
         let base = git(&repo, &["rev-parse", "HEAD"]);
-        let head = commit_change(&repo, "docs/notes.md");
+        let head = commit_change(&repo, "README.md");
         let (ok, output, changed) = run_step(
             &repo,
             &step_run("Classify the change"),
@@ -3932,7 +3936,7 @@ mod merge_group_planner_runs {
         assert!(ok);
         assert_eq!(
             changed.as_deref(),
-            Some("docs/notes.md\n"),
+            Some("README.md\n"),
             "the emitted changed-path set"
         );
         assert_eq!(
@@ -3940,6 +3944,65 @@ mod merge_group_planner_runs {
             "documentation alone skips the code legs, by policy"
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn markdown_checked_by_lint_is_validated_without_selecting_the_code_jobs() {
+        let features = "## Reading\n\n| Feature | Since |\n|---|---|\n| Example | 1.0.0 |\n";
+        let agents = read_or_panic(&manifest_dir().join("AGENTS.md"));
+        let body = step_run("Classify the change");
+        for (file, contents, valid) in [
+            ("AGENTS.md", "missing the shared block\n", false),
+            ("AGENTS.md", &format!("{agents}\nLocal guidance.\n"), true),
+            (
+                "CHANGELOG.md",
+                "## [Unreleased]\n\n- Unreleased entry\n",
+                false,
+            ),
+            ("changelog.d/example.md", "no heading or entry\n", false),
+            (
+                "docs/features.md",
+                &features.replace("1.0.0", "Unreleased"),
+                false,
+            ),
+            (
+                "features.d/example.md",
+                "## Missing section\n| Example | Unreleased |\n",
+                false,
+            ),
+            (
+                "features.d/example.md",
+                "## Reading\nremove: Example\n",
+                false,
+            ),
+        ] {
+            let (root, repo) = sandbox("markdown-lint");
+            for dir in ["changelog.d", "features.d"] {
+                std::fs::create_dir(repo.join(dir)).unwrap();
+                std::fs::write(repo.join(dir).join("README.md"), "Fragments\n").unwrap();
+            }
+            std::fs::write(repo.join("AGENTS.md"), &agents).unwrap();
+            std::fs::write(repo.join("docs/features.md"), features).unwrap();
+            std::fs::copy(
+                manifest_dir().join("scripts/features-keep-rows.sh"),
+                repo.join("scripts/features-keep-rows.sh"),
+            )
+            .unwrap();
+            let base = commit_contents(&repo, "README.md", "base\n");
+            let head = commit_contents(&repo, file, contents);
+            let (ok, output, _) = run_step(
+                &repo,
+                &body,
+                &[
+                    ("EVENT", "pull_request"),
+                    ("PR_BASE", &base),
+                    ("PR_HEAD", &head),
+                ],
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(output, "code=false\n", "{file} stays on the docs path");
+            assert_eq!(ok, valid, "{file}: CI must reject invalid Markdown");
+        }
     }
 
     #[test]

@@ -203,6 +203,16 @@ jobs:
           fi
           echo "code=$code ($EVENT${range:+ $range})"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          # These lint checks also apply when the full test jobs skip.
+          if [ -n "$range" ]; then
+            lint_paths="$(git diff --name-only --no-renames "$range" -- AGENTS.md CHANGELOG.md changelog.d/ docs/features.md features.d/)"
+            if [ -n "$lint_paths" ]; then
+              bash ../rust-fs-core/scripts/agents-core-check.sh
+              bash ../rust-fs-core/scripts/changelog-check.sh
+              bash ../rust-fs-core/scripts/features-check.sh
+              bash scripts/features-keep-rows.sh
+            fi
+          fi
       - name: Full suite, or fast checks? (the top of a stack runs everything)
         id: h
         env:
