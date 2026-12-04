@@ -174,6 +174,7 @@ impl<'a> Node<'a> {
                 transplant: Some(Box::new(TransplantLayout {
                     blkszbits: data.blkszbits,
                     pclusters: data.pclusters,
+                    source_path: data.source_path,
                 })),
                 open: data.blocks.open,
             },
@@ -186,6 +187,7 @@ impl<'a> Node<'a> {
 struct TransplantLayout {
     blkszbits: u8,
     pclusters: Vec<Pcluster>,
+    source_path: Option<Box<str>>,
 }
 
 /// A regular file's content: its size, known up front, and a way to open
@@ -777,7 +779,7 @@ pub fn build_image_to<W: Write + Seek>(
             let body = &mut bodies[i];
             let mut place = std::mem::take(&mut placements[i]);
             let mut to_compress: Option<Content> = None;
-            let mut to_transplant: Option<(u8, Vec<Pcluster>, Content)> = None;
+            let mut to_transplant = None;
             match &mut plan[i].kind {
                 PlanKind::File { content, .. }
                     if content.as_ref().is_some_and(|content| content.legacy_lz4) =>
@@ -796,10 +798,16 @@ pub fn build_image_to<W: Write + Seek>(
                     blkszbits,
                     pclusters,
                     blocks,
+                    source_path,
                     ..
                 } => {
                     let blocks = blocks.take().expect("a file's blocks are read once");
-                    to_transplant = Some((*blkszbits, std::mem::take(pclusters), blocks));
+                    to_transplant = Some((
+                        *blkszbits,
+                        std::mem::take(pclusters),
+                        blocks,
+                        source_path.take(),
+                    ));
                 }
                 PlanKind::File { content, .. } if compressed => {
                     to_compress = content.take();
@@ -901,34 +909,38 @@ pub fn build_image_to<W: Write + Seek>(
                     &mut next_data_block,
                 )?;
             }
-            if let (Some((bits, pclusters, blocks)), Some(pipeline)) =
+            if let (Some((bits, pclusters, blocks, source_path)), Some(pipeline)) =
                 (to_transplant, &mut pipeline)
             {
-                if bits != blkszbits {
-                    return Err(Error::BadInode(
+                let result = if bits != blkszbits {
+                    Err(Error::BadInode(
                         "transplanted pclusters are of another block size than the image",
-                    ));
-                }
-                if pclusters.iter().any(|p| p.compressed)
+                    ))
+                } else if pclusters.iter().any(|p| p.compressed)
                     && options
                         .compr_cfgs
                         .and_then(|cfg| cfg.lz4)
                         .is_some_and(|distance| distance < u16::MAX)
                 {
-                    return Err(Error::BadSuperblock(
+                    Err(Error::BadSuperblock(
                         "transplanted LZ4 requires a full match distance in the destination",
-                    ));
-                }
-                pipeline.add_transplant(
-                    i,
-                    pclusters,
-                    blocks,
-                    &mut out,
-                    &mut plan,
-                    &mut bodies,
-                    &mut placements,
-                    &mut next_data_block,
-                )?;
+                    ))
+                } else {
+                    pipeline.add_transplant(
+                        i,
+                        pclusters,
+                        blocks,
+                        &mut out,
+                        &mut plan,
+                        &mut bodies,
+                        &mut placements,
+                        &mut next_data_block,
+                    )
+                };
+                result.map_err(|err| {
+                    let path = source_path.map_or_else(|| plan_path(&plan, i), String::from);
+                    io_error(std::io::Error::other(format!("transplant {path:?}: {err}")))
+                })?;
             }
         }
         if let Some(mut pipeline) = pipeline {
@@ -2901,6 +2913,7 @@ enum PlanKind<'a> {
         pclusters: Vec<Pcluster>,
         /// Taken when the blocks are read.
         blocks: Option<Content<'a>>,
+        source_path: Option<Box<str>>,
     },
     Compressed {
         /// Original (uncompressed) source bytes, for a
@@ -3293,6 +3306,7 @@ fn flatten<'a>(
                     size,
                     blkszbits: layout.blkszbits,
                     pclusters: layout.pclusters,
+                    source_path: layout.source_path,
                     blocks: Some(content),
                 }
             } else {
@@ -3305,6 +3319,26 @@ fn flatten<'a>(
         }
     }
     Ok(idx)
+}
+
+/// Recover a node's destination path for diagnostics without retaining a
+/// separate copy of every path in the tree.
+fn plan_path(plan: &[PlanNode<'_>], mut node: usize) -> String {
+    let mut names = Vec::new();
+    while node != 0 {
+        let parent = plan[node].parent_idx as usize;
+        let PlanKind::Dir { children } = &plan[parent].kind else {
+            unreachable!("the parent of a planned node is a directory");
+        };
+        let (name, _) = children
+            .iter()
+            .find(|(_, child)| *child == node as u64)
+            .expect("the planned directory names its child");
+        names.push(name.as_str());
+        node = parent;
+    }
+    names.reverse();
+    format!("/{}", names.join("/"))
 }
 
 /// Give every [`PendingLink`] its directory entry, naming the plan node

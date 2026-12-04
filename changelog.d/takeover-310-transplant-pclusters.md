@@ -7,6 +7,4 @@
 
 ### Fixed
 
-- A streamed LZ4 file that ends inside a block can end its index with a
-  PLAIN head at EOF, as `mkfs.erofs` does, so Linux 5.10 reads its last
-  pcluster. A big pcluster retains the entry that records its block count.
+- A streamed LZ4 file that ends inside a block now reads on Linux 5.10.

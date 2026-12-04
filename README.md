@@ -191,9 +191,10 @@ ztailpacking, fragments or deduplicated extents, use ordinary file content.
 ```rust
 use fs_erofs::mkfs::Transplant;
 
-let inode = source.lookup_path("/bin/toybox")?;
+let source_path = "/bin/toybox";
+let inode = source.lookup_path(source_path)?;
 let node = match Transplant::of(&source, &inode)? {
-    Some(data) => Node::transplanted_file(inode.mode, data, meta, xattrs),
+    Some(data) => Node::transplanted_file(inode.mode, data.with_source_path(source_path), meta, xattrs),
     None => Node::StreamedFile { mode: inode.mode, content, meta, xattrs },
 };
 ```

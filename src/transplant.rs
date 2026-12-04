@@ -61,6 +61,7 @@ pub struct Transplant<'a> {
     pub(crate) size: u64,
     pub(crate) pclusters: Vec<Pcluster>,
     pub(crate) blocks: Content<'a>,
+    pub(crate) source_path: Option<Box<str>>,
 }
 
 impl<'a> Transplant<'a> {
@@ -105,22 +106,10 @@ impl<'a> Transplant<'a> {
                 return Err(Error::BadInode("two pclusters start in one lcluster"));
             }
             crate::fs::pcluster_span(p.offset, end)?;
-            if p.compressed {
-                let head = p.offset / bs;
-                let next = if end == size {
-                    end.div_ceil(bs)
-                } else {
-                    end / bs
-                };
-                let delta = next - head - 1;
-                if delta >= u64::from(Z_EROFS_LI_D0_CBLKCNT)
-                    || p.blocks >= Z_EROFS_LI_D0_CBLKCNT
-                    || (delta == 0 && p.blocks > 1)
-                {
-                    return Err(Error::BadInode(
-                        "transplanted pcluster cannot fit the legacy index",
-                    ));
-                }
+            if p.compressed && !fits_legacy_index(p.offset, end, size, u64::from(p.blocks), bs) {
+                return Err(Error::BadInode(
+                    "transplanted pcluster cannot fit the legacy index",
+                ));
             }
             let span = p.blocks as u64 * bs;
             if p.blocks == 0 || span > MAX_PCLUSTER_BYTES {
@@ -145,6 +134,7 @@ impl<'a> Transplant<'a> {
             size,
             pclusters,
             blocks,
+            source_path: None,
         })
     }
 
@@ -160,7 +150,7 @@ impl<'a> Transplant<'a> {
     /// interlaced (`Z_EROFS_ADVISE_INTERLACED_PCLUSTER`), which lays one
     /// out from where in a block its extent starts and not from the start
     /// of the block, as the builder writes them; and every pcluster of it
-    /// a size the kernel reads.
+    /// a size the kernel reads and the destination legacy index can encode.
     ///
     /// One stored uncompressed (`FLAT_PLAIN`, or `FLAT_INLINE` with its last
     /// block inline after the inode) is described as a stored pcluster for
@@ -259,6 +249,10 @@ impl<'a> Transplant<'a> {
                     return Err(Error::BadInode(
                         "source LZ4 pcluster exceeds its configured size",
                     ));
+                }
+                if !fits_legacy_index(at, end, inode.size, blocks, bs) {
+                    crate::fs::pcluster_span(at, end)?;
+                    return Ok(None);
                 }
             }
             let blocks = blocks as u32;
@@ -362,6 +356,13 @@ impl<'a> Transplant<'a> {
         .map(Some)
     }
 
+    /// Name the file in the source image for build-time errors.
+    /// Without a source path, errors name the destination path.
+    pub fn with_source_path(mut self, path: impl Into<Box<str>>) -> Self {
+        self.source_path = Some(path.into());
+        self
+    }
+
     /// The block size of the pclusters, as its base-2 logarithm. Only an
     /// image built with the same block size can take them.
     pub fn blkszbits(&self) -> u8 {
@@ -377,6 +378,20 @@ impl<'a> Transplant<'a> {
     pub fn pclusters(&self) -> &[Pcluster] {
         &self.pclusters
     }
+}
+
+/// A legacy NONHEAD's back-reference must leave the block-count flag
+/// clear. A multiblock pcluster also needs a NONHEAD to carry its count.
+fn fits_legacy_index(start: u64, end: u64, size: u64, blocks: u64, bs: u64) -> bool {
+    let next = if end == size {
+        end.div_ceil(bs)
+    } else {
+        end / bs
+    };
+    next.checked_sub(start / bs + 1).is_some_and(|delta| {
+        let marker = u64::from(Z_EROFS_LI_D0_CBLKCNT);
+        delta < marker && blocks < marker && (delta != 0 || blocks <= 1)
+    })
 }
 
 /// Blocks of an image that hold pclusters next to one another, read at

@@ -406,7 +406,11 @@ fn an_image_of_another_block_size_refuses_the_pclusters() {
     let inode = from.lookup_path("/text").unwrap();
     let take = || transplanted(Transplant::of(&from, &inode).unwrap().unwrap());
     assert!(DiskImage::try_build_with(alone(take()), 12, BuildOptions::default()).is_ok());
-    assert!(DiskImage::try_build_with(alone(take()), 13, BuildOptions::default()).is_err());
+    let err = DiskImage::try_build_with(alone(take()), 13, BuildOptions::default())
+        .err()
+        .expect("different block size");
+    assert!(err.to_string().contains("/f"), "{err}");
+    assert!(err.to_string().contains("another block size"), "{err}");
 }
 
 #[test]
@@ -441,9 +445,15 @@ fn damaged_compressed_blocks_are_refused() {
         extent.pcluster_block_count * 4096,
         0,
     );
-    let result = Transplant::of(&fs, &inode)
-        .and_then(|data| DiskImage::try_build(alone(transplanted(data.expect("LZ4 layout"))), 12));
-    assert!(result.is_err(), "a corrupt LZ4 block was copied");
+    let data = Transplant::of(&fs, &inode)
+        .unwrap()
+        .expect("LZ4 layout")
+        .with_source_path("/original/text");
+    let err = DiskImage::try_build(alone(transplanted(data)), 12)
+        .err()
+        .expect("a corrupt LZ4 block was copied");
+    assert!(err.to_string().contains("/original/text"), "{err}");
+    assert!(err.to_string().contains("LZ4"), "{err}");
 }
 
 #[test]
@@ -459,9 +469,34 @@ fn the_destination_must_allow_the_lz4_match_distance() {
         }),
         ..Default::default()
     };
-    let result = DiskImage::try_build_with(alone(transplanted(data)), 12, options);
-    assert!(
-        result.is_err(),
-        "the destination advertised a one-byte match distance"
-    );
+    let err = DiskImage::try_build_with(alone(transplanted(data)), 12, options)
+        .err()
+        .expect("the destination advertised a one-byte match distance");
+    assert!(err.to_string().contains("/f"), "{err}");
+    assert!(err.to_string().contains("match distance"), "{err}");
+}
+
+#[test]
+fn the_last_lcluster_keeps_the_big_pcluster_block_count() {
+    const BLOCK: usize = 4096;
+    let data = noise(BLOCK + 100, 17);
+    let compressed = lz4_flex::block::compress(&data);
+    assert!((BLOCK + 1..=2 * BLOCK).contains(&compressed.len()));
+    let mut stored = vec![0; 2 * BLOCK];
+    stored[2 * BLOCK - compressed.len()..].copy_from_slice(&compressed);
+    let transplant = Transplant::new(
+        12,
+        data.len() as u64,
+        vec![pcluster(0, 2, true)],
+        Content::from_bytes(stored),
+    )
+    .unwrap();
+    let image = DiskImage::build(alone(transplanted(transplant)), 12);
+    let fs = image.open();
+    let inode = fs.lookup_path("/f").unwrap();
+    let dev = image.device();
+    let map = fs_erofs::ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
+    let last = map.read_lcluster(&*dev, 1).unwrap();
+    assert_eq!(last.cblkcnt, Some(2));
+    assert_readback(&fs, "/f", &data);
 }

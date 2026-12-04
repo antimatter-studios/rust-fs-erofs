@@ -231,3 +231,22 @@ fn a_file_stored_as_no_transplant_describes_is_none() {
         }
     }
 }
+
+#[test]
+fn a_valid_pcluster_that_outgrows_the_legacy_index_is_declined() {
+    const SIZE: u64 = 1_120_000;
+    let image = build_with_mkfs_erofs_from(&["-b512", "-zlz4", "-C16384"], |root| {
+        std::fs::create_dir(root).unwrap();
+        std::fs::File::create(root.join("long"))
+            .unwrap()
+            .set_len(SIZE)
+            .unwrap();
+    });
+    let fs = image.open();
+    let inode = fs.lookup_path("/long").unwrap();
+    let dev = image.device();
+    let map = fs_erofs::ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
+    assert_eq!(map.pcluster_extent(&*dev, 0).unwrap().source_end_byte, SIZE);
+    assert_fsck_decodes_every_file(image.path().to_str().unwrap(), "long pcluster");
+    assert!(Transplant::of(&fs, &inode).unwrap().is_none());
+}
