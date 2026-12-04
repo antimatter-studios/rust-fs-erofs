@@ -4,7 +4,7 @@
 //! files changed, say -- has no need to decompress a file it did not
 //! change only to compress it again. [`Transplant::of`] describes the
 //! physical clusters an open image stores a file in, and
-//! [`crate::mkfs::Node::TransplantedFile`] writes them to the new image
+//! [`crate::mkfs::Node::transplanted_file`] writes them to the new image
 //! under an index of its own. LZ4 blocks are decoded for validation and
 //! copied without recompression.
 //!
@@ -135,7 +135,7 @@ impl<'a> Transplant<'a> {
             }
             total += p.blocks as u64;
         }
-        if blocks.size() != total * bs {
+        if blocks.is_transplant() || blocks.size() != total * bs {
             return Err(Error::BadInode(
                 "transplanted blocks are not as many as their pclusters fill",
             ));

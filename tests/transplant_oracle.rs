@@ -114,12 +114,7 @@ fn rebuilt(from: &Filesystem) -> (DiskImage, Taken) {
                         taken.stored_inside_a_block += 1;
                     }
                 }
-                Node::TransplantedFile {
-                    mode: DEFAULT_FILE_MODE,
-                    data,
-                    meta: NodeMeta::default(),
-                    xattrs: Vec::new(),
-                }
+                Node::transplanted_file(DEFAULT_FILE_MODE, data, NodeMeta::default(), Vec::new())
             }
             None => Node::StreamedFile {
                 mode: DEFAULT_FILE_MODE,

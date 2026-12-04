@@ -1,5 +1,5 @@
 //! A file's pclusters taken from one image into another as they are:
-//! `Transplant::of` describes them, and `Node::TransplantedFile` writes
+//! `Transplant::of` describes them, and `Node::transplanted_file` writes
 //! them under an index of the new image's own, without recompression.
 //!
 //! These read every file back through this crate's reader, from an image
@@ -142,12 +142,7 @@ pub(super) fn file_content<'a>(fs: &'a Filesystem, inode: Inode) -> Content<'a> 
 }
 
 fn transplanted(data: Transplant<'_>) -> Node<'_> {
-    Node::TransplantedFile {
-        mode: DEFAULT_FILE_MODE,
-        data,
-        meta: NodeMeta::default(),
-        xattrs: Vec::new(),
-    }
+    Node::transplanted_file(DEFAULT_FILE_MODE, data, NodeMeta::default(), Vec::new())
 }
 
 /// A file of these bytes, in a tree that may borrow.

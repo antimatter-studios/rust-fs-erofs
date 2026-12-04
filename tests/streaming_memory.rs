@@ -213,12 +213,7 @@ fn transplant_and_check() {
             mode: DEFAULT_DIR_MODE,
             entries: BTreeMap::from([(
                 "f".into(),
-                Node::TransplantedFile {
-                    mode: DEFAULT_FILE_MODE,
-                    data,
-                    meta: NodeMeta::default(),
-                    xattrs: Vec::new(),
-                },
+                Node::transplanted_file(DEFAULT_FILE_MODE, data, NodeMeta::default(), Vec::new()),
             )]),
             meta: NodeMeta::default(),
             xattrs: Vec::new(),

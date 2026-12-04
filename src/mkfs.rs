@@ -146,26 +146,46 @@ pub enum Node<'a> {
     /// tar link entry names the file it links to, never a link.
     HardLink { target: String },
     /// A regular file whose bytes come from a reader, opened when the
-    /// writer reaches it and read once, straight into the image. Laid out
-    /// exactly as a [`Node::File`] holding the same bytes would be.
+    /// writer reaches it and read once, straight into the image.
+    /// [`Node::transplanted_file`] supplies content already laid out.
     StreamedFile {
         mode: u16,
         content: Content<'a>,
         meta: NodeMeta,
         xattrs: Vec<XattrSpec>,
     },
-    /// A regular file whose data is already compressed: the pclusters
-    /// another image stores it in, written here as they are, under an
-    /// index of this image's own. The builder validates compressed clusters
-    /// by decoding them and writes the original bytes without recompressing.
-    /// [`Transplant::of`] takes them from a file of an open image, which
-    /// must be of this image's block size.
-    TransplantedFile {
+}
+
+impl<'a> Node<'a> {
+    /// A streamed file whose stored blocks or LZ4 pclusters come from
+    /// another image with the same block size. The builder validates any
+    /// compressed pclusters and writes their original bytes.
+    pub fn transplanted_file(
         mode: u16,
         data: Transplant<'a>,
         meta: NodeMeta,
         xattrs: Vec<XattrSpec>,
-    },
+    ) -> Self {
+        Self::StreamedFile {
+            mode,
+            content: Content {
+                size: data.size,
+                legacy_lz4: false,
+                transplant: Some(Box::new(TransplantLayout {
+                    blkszbits: data.blkszbits,
+                    pclusters: data.pclusters,
+                })),
+                open: data.blocks.open,
+            },
+            meta,
+            xattrs,
+        }
+    }
+}
+
+struct TransplantLayout {
+    blkszbits: u8,
+    pclusters: Vec<Pcluster>,
 }
 
 /// A regular file's content: its size, known up front, and a way to open
@@ -184,6 +204,7 @@ pub enum Node<'a> {
 pub struct Content<'a> {
     size: u64,
     legacy_lz4: bool,
+    transplant: Option<Box<TransplantLayout>>,
     open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send + 'a>> + Send + 'a>,
 }
 
@@ -197,6 +218,7 @@ impl<'a> Content<'a> {
         Self {
             size,
             legacy_lz4: false,
+            transplant: None,
             open: Box::new(move || open().map(|r| Box::new(r) as Box<dyn Read + Send + 'a>)),
         }
     }
@@ -213,6 +235,10 @@ impl<'a> Content<'a> {
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let size = bytes.len() as u64;
         Self::new(size, move || Ok(std::io::Cursor::new(bytes)))
+    }
+
+    pub(crate) fn is_transplant(&self) -> bool {
+        self.transplant.is_some()
     }
 
     /// The content's length in bytes.
@@ -462,7 +488,7 @@ pub struct BuildOptions {
     /// [`Node::StreamedFile`] -- is compressed as `mkfs.erofs
     /// -zlz4hc,LEVEL -C BYTES` compresses it. `None` stores them as they
     /// are. [`Node::CompressedFile`] keeps the codec and shape its own
-    /// spec names either way, and a [`Node::TransplantedFile`] the
+    /// spec names either way, and a [`Node::transplanted_file`] the
     /// pclusters it came with.
     pub compression: Option<Compression>,
 
@@ -2866,7 +2892,7 @@ enum PlanKind<'a> {
         chunk_bits: u8,
         use_indexed_format: bool,
     },
-    /// A [`Node::TransplantedFile`] whose blocks are not yet written. Once
+    /// A [`Node::transplanted_file`] whose blocks are not yet written. Once
     /// they are it is `Compressed`, or a `File` when every pcluster of it
     /// turned out to be a block of the file stored as it is.
     Transplant {
@@ -3251,7 +3277,7 @@ fn flatten<'a>(
         Node::HardLink { .. } => return Err(Error::BadInode("the root is a hard link")),
         Node::StreamedFile {
             mode,
-            content,
+            mut content,
             meta,
             xattrs,
         } => {
@@ -3261,29 +3287,20 @@ fn flatten<'a>(
             plan[idx as usize].mode = mode;
             plan[idx as usize].meta = meta;
             plan[idx as usize].xattrs = xattrs;
-            plan[idx as usize].kind = PlanKind::File {
-                size: content.size(),
-                content: Some(content),
-                layout: FileLayout::FlatPlain,
-            };
-        }
-        Node::TransplantedFile {
-            mode,
-            data,
-            meta,
-            xattrs,
-        } => {
-            if (mode & 0xF000) != S_IFREG {
-                return Err(Error::BadInode("TransplantedFile mode missing S_IFREG"));
-            }
-            plan[idx as usize].mode = mode;
-            plan[idx as usize].meta = meta;
-            plan[idx as usize].xattrs = xattrs;
-            plan[idx as usize].kind = PlanKind::Transplant {
-                size: data.size,
-                blkszbits: data.blkszbits,
-                pclusters: data.pclusters,
-                blocks: Some(data.blocks),
+            let size = content.size();
+            plan[idx as usize].kind = if let Some(layout) = content.transplant.take() {
+                PlanKind::Transplant {
+                    size,
+                    blkszbits: layout.blkszbits,
+                    pclusters: layout.pclusters,
+                    blocks: Some(content),
+                }
+            } else {
+                PlanKind::File {
+                    size,
+                    content: Some(content),
+                    layout: FileLayout::FlatPlain,
+                }
             };
         }
     }

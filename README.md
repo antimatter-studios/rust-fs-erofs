@@ -181,7 +181,7 @@ into a `Vec`.
 
 A file that comes from another image, unchanged, need not be compressed
 again. `Transplant::of` describes the LZ4 pclusters an open image stores it
-in, and `Node::TransplantedFile` writes them as they are, under an index of
+in, and `Node::transplanted_file` writes them as they are, under an index of
 the new image's own. The builder decodes each compressed pcluster to
 validate it. It requires the same block size and an LZ4 configuration
 that allows the full match distance. Flat files stay flat. When
@@ -193,7 +193,7 @@ use fs_erofs::mkfs::Transplant;
 
 let inode = source.lookup_path("/bin/toybox")?;
 let node = match Transplant::of(&source, &inode)? {
-    Some(data) => Node::TransplantedFile { mode: inode.mode, data, meta, xattrs },
+    Some(data) => Node::transplanted_file(inode.mode, data, meta, xattrs),
     None => Node::StreamedFile { mode: inode.mode, content, meta, xattrs },
 };
 ```
