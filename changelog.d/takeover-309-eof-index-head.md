@@ -6,4 +6,6 @@
   decompresses that pcluster to the end of the block the file ends in,
   which is more than its data holds, and the read fails with EIO. The
   index now ends with a PLAIN head at the end of the file, as `mkfs.erofs`
-  writes it.
+  writes it. An image whose pclusters are bigger than one block, as the
+  library's default LZ4HC setting writes, still needs Linux 5.13 or later;
+  a 5.10 kernel reads only images with one-block pclusters.
