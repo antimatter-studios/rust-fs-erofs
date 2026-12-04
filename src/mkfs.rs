@@ -156,8 +156,8 @@ pub enum Node<'a> {
     },
     /// A regular file whose data is already compressed: the pclusters
     /// another image stores it in, written here as they are, under an
-    /// index of this image's own. Nothing is decompressed and nothing is
-    /// compressed, whatever [`BuildOptions::compression`] says.
+    /// index of this image's own. The builder validates compressed clusters
+    /// by decoding them and writes the original bytes without recompressing.
     /// [`Transplant::of`] takes them from a file of an open image, which
     /// must be of this image's block size.
     TransplantedFile {
@@ -883,6 +883,16 @@ pub fn build_image_to<W: Write + Seek>(
                         "transplanted pclusters are of another block size than the image",
                     ));
                 }
+                if pclusters.iter().any(|p| p.compressed)
+                    && options
+                        .compr_cfgs
+                        .and_then(|cfg| cfg.lz4)
+                        .is_some_and(|distance| distance < u16::MAX)
+                {
+                    return Err(Error::BadSuperblock(
+                        "transplanted LZ4 requires a full match distance in the destination",
+                    ));
+                }
                 pipeline.add_transplant(
                     i,
                     pclusters,
@@ -1391,7 +1401,11 @@ fn index_pclusters(
     }
     let tail = size % bs;
     if let Some(last) = entries.last_mut() {
-        if tail > 0 && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD {
+        if tail > 0
+            && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD
+            && !(last.clusterofs_or_delta0 == 1
+                && pclusters[last.pcluster_idx as usize].1.pcluster_block_count > 1)
+        {
             *last = LclusterIndexEntry {
                 cluster_type: Z_EROFS_LCLUSTER_TYPE_PLAIN,
                 clusterofs_or_delta0: tail as u16,
@@ -1591,10 +1605,8 @@ impl Pipeline {
         Ok(())
     }
 
-    /// Read a transplanted file's blocks, and queue its pclusters to be
-    /// written in turn with the segments being compressed, as pieces
-    /// already made. [`Transplant::new`] has held the pclusters to what a
-    /// file is made of; blocks that end early, or go on, are refused here.
+    /// Validate and write one pcluster at a time, after earlier compression
+    /// jobs have been written. The output keeps the original compressed bytes.
     #[allow(clippy::too_many_arguments)]
     fn add_transplant<W: Write + Seek>(
         &mut self,
@@ -1612,6 +1624,7 @@ impl Pipeline {
             PlanKind::Transplant { size, .. } => *size,
             _ => unreachable!("only a transplanted file's blocks come here"),
         };
+        self.drain(out, plan, bodies, placements, next_data_block)?;
         let mut reader = (blocks.open)().map_err(io_error)?;
         self.files.insert(
             node,
@@ -1623,56 +1636,49 @@ impl Pipeline {
                 last: Vec::new(),
             },
         );
-        let mut next = 0usize;
-        while next < pclusters.len() {
-            // As many pclusters as a segment's worth of blocks, so that no
-            // more is read and not yet written than compression holds.
-            let offset = pclusters[next].offset;
-            let mut pieces = Vec::new();
-            let mut held = 0usize;
-            while let Some(p) = pclusters.get(next) {
-                let span = (p.blocks as u64 * bs) as usize;
-                if !pieces.is_empty() && held + span > COMPRESS_SEGMENT {
-                    break;
-                }
-                let end = pclusters.get(next + 1).map_or(size, |after| after.offset);
-                let len = (end - p.offset) as usize;
-                let mut bytes = vec![0u8; span];
-                reader.read_exact(&mut bytes).map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        Error::BadInode("transplanted blocks are fewer than their size")
-                    } else {
-                        io_error(e)
-                    }
-                })?;
-                let cluster_type = if p.compressed {
-                    Z_EROFS_LCLUSTER_TYPE_HEAD1
+        let mut decoded = Vec::new();
+        for (next, p) in pclusters.iter().enumerate() {
+            let span = (u64::from(p.blocks) * bs) as usize;
+            let end = pclusters.get(next + 1).map_or(size, |after| after.offset);
+            let len = crate::fs::pcluster_span(p.offset, end)?;
+            let mut bytes = vec![0u8; span];
+            reader.read_exact(&mut bytes).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    Error::BadInode("transplanted blocks are fewer than their size")
                 } else {
-                    // Only the bytes of the file: the sink pads the block.
-                    bytes.truncate(len);
-                    Z_EROFS_LCLUSTER_TYPE_PLAIN
-                };
-                pieces.push(Piece {
-                    cluster_type,
-                    len,
-                    blocks: p.blocks as u64,
-                    bytes,
-                });
-                held += span;
-                next += 1;
-            }
-            while self.queue.len() >= self.max_in_flight {
-                self.retire_one(out, plan, bodies, placements, next_data_block)?;
-            }
+                    io_error(e)
+                }
+            })?;
+            let cluster_type = if p.compressed {
+                decoded.resize(len, 0);
+                crate::decompress::decompress(
+                    crate::decompress::Algorithm::Lz4,
+                    &bytes,
+                    &mut decoded,
+                )?;
+                Z_EROFS_LCLUSTER_TYPE_HEAD1
+            } else {
+                bytes.truncate(len);
+                Z_EROFS_LCLUSTER_TYPE_PLAIN
+            };
             let id = self.next_id;
             self.next_id += 1;
-            self.done.insert(id, pieces);
+            self.done.insert(
+                id,
+                vec![Piece {
+                    cluster_type,
+                    len,
+                    blocks: u64::from(p.blocks),
+                    bytes,
+                }],
+            );
             self.queue.push_back(InFlight {
                 node,
-                offset,
+                offset: p.offset,
                 id,
-                last: next == pclusters.len(),
+                last: next + 1 == pclusters.len(),
             });
+            self.retire_one(out, plan, bodies, placements, next_data_block)?;
         }
         if reader.read(&mut [0u8; 1]).map_err(io_error)? != 0 {
             return Err(Error::BadInode(

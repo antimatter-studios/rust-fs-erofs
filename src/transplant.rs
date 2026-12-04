@@ -5,7 +5,8 @@
 //! change only to compress it again. [`Transplant::of`] describes the
 //! physical clusters an open image stores a file in, and
 //! [`crate::mkfs::Node::TransplantedFile`] writes them to the new image
-//! under an index of its own. No byte of the file is decoded on the way.
+//! under an index of its own. LZ4 blocks are decoded for validation and
+//! copied without recompression.
 //!
 //! What can be taken is what the builder itself writes: LZ4 pclusters, in
 //! logical clusters of one block, each a frame ending at the end of its
@@ -27,8 +28,12 @@ use crate::fs::Filesystem;
 use crate::inode::Inode;
 use crate::layout::DataLayout;
 use crate::mkfs::Content;
-use crate::superblock::{is_valid_blkszbits, EROFS_FEATURE_INCOMPAT_ZERO_PADDING};
-use crate::zmap::{ZMap, Z_EROFS_LCLUSTER_TYPE_HEAD1, Z_EROFS_LCLUSTER_TYPE_PLAIN};
+use crate::superblock::{
+    compr_cfgs_offset, is_valid_blkszbits, EROFS_FEATURE_INCOMPAT_ZERO_PADDING,
+};
+use crate::zmap::{
+    ZMap, Z_EROFS_LCLUSTER_TYPE_HEAD1, Z_EROFS_LCLUSTER_TYPE_PLAIN, Z_EROFS_LI_D0_CBLKCNT,
+};
 
 /// The most blocks' worth of bytes one pcluster holds: 1 MiB, the most
 /// the kernel decompresses at once.
@@ -69,8 +74,7 @@ impl<'a> Transplant<'a> {
     /// clusters cannot name; one of no blocks or of more than 1 MiB; a
     /// stored one that is not one block, or holds more than a block of
     /// the file; and blocks that are not as many as the pclusters fill.
-    /// What the blocks decompress to is not checked: that is the file its
-    /// source held.
+    /// The builder checks that each LZ4 block decodes to its declared span.
     pub fn new(
         blkszbits: u8,
         size: u64,
@@ -99,6 +103,24 @@ impl<'a> Transplant<'a> {
                 .is_some_and(|next| next.offset / bs == p.offset / bs)
             {
                 return Err(Error::BadInode("two pclusters start in one lcluster"));
+            }
+            crate::fs::pcluster_span(p.offset, end)?;
+            if p.compressed {
+                let head = p.offset / bs;
+                let next = if end == size {
+                    end.div_ceil(bs)
+                } else {
+                    end / bs
+                };
+                let delta = next - head - 1;
+                if delta >= u64::from(Z_EROFS_LI_D0_CBLKCNT)
+                    || p.blocks >= Z_EROFS_LI_D0_CBLKCNT
+                    || (delta == 0 && p.blocks > 1)
+                {
+                    return Err(Error::BadInode(
+                        "transplanted pcluster cannot fit the legacy index",
+                    ));
+                }
             }
             let span = p.blocks as u64 * bs;
             if p.blocks == 0 || span > MAX_PCLUSTER_BYTES {
@@ -176,6 +198,7 @@ impl<'a> Transplant<'a> {
         let mut runs: Vec<Run> = Vec::new();
         let mut total = 0u64;
         let mut at = 0u64;
+        let mut source_max_blocks = None;
         while at < inode.size {
             let extent = zmap.pcluster_extent(dev, at)?;
             let compressed = match extent.cluster_type {
@@ -196,10 +219,47 @@ impl<'a> Transplant<'a> {
                 || extent.device_id != 0
                 || blocks == 0
                 || blocks * bs > MAX_PCLUSTER_BYTES
-                || extent.pcluster_blkaddr as u64 + blocks > sb.blocks as u64
                 || (!compressed && (blocks != 1 || end - at > bs))
             {
                 return Ok(None);
+            }
+            if extent.pcluster_blkaddr == 0
+                || u64::from(extent.pcluster_blkaddr) + blocks > u64::from(sb.blocks)
+            {
+                return Err(Error::BadInode(
+                    "transplanted pcluster is outside the data area",
+                ));
+            }
+            if compressed {
+                let max_blocks = match source_max_blocks {
+                    Some(max) => max,
+                    None => {
+                        // LZ4 is the first record when COMPR_CFGS is
+                        // present. The reader does not use this limit.
+                        let max = if let Some(cfg) = fs.compr_cfgs() {
+                            if cfg.lz4.is_none() {
+                                return Err(Error::BadInode(
+                                    "transplanted LZ4 is missing its source configuration",
+                                ));
+                            }
+                            let mut record = [0; 6];
+                            dev.read_at(compr_cfgs_offset(sb), &mut record)?;
+                            if u16::from_le_bytes([record[0], record[1]]) < 4 {
+                                return Err(Error::BadInode("truncated source LZ4 configuration"));
+                            }
+                            u64::from(u16::from_le_bytes([record[4], record[5]]))
+                        } else {
+                            1
+                        };
+                        source_max_blocks = Some(max);
+                        max
+                    }
+                };
+                if blocks > max_blocks {
+                    return Err(Error::BadInode(
+                        "source LZ4 pcluster exceeds its configured size",
+                    ));
+                }
             }
             let blocks = blocks as u32;
             // Pclusters next to one another in the image are read at once.
@@ -254,8 +314,19 @@ impl<'a> Transplant<'a> {
             }
             _ => (blocks, None),
         };
-        if whole > 0 && inode.raw_u as u64 + whole > sb.blocks as u64 {
-            return Ok(None);
+        let image_end = u64::from(sb.blocks) * bs;
+        if whole > 0 && (inode.raw_u == 0 || u64::from(inode.raw_u) + whole > u64::from(sb.blocks))
+        {
+            return Err(Error::BadInode(
+                "transplanted flat blocks are outside the data area",
+            ));
+        }
+        if let Some((at, len)) = tail {
+            if len as u64 > bs - at % bs || at.saturating_add(len as u64) > image_end {
+                return Err(Error::BadInode(
+                    "transplanted inline tail is outside its block",
+                ));
+            }
         }
         let most = (MAX_PCLUSTER_BYTES / bs) as u32;
         let mut runs = Vec::new();

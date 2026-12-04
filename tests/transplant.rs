@@ -1,7 +1,6 @@
 //! A file's pclusters taken from one image into another as they are:
 //! `Transplant::of` describes them, and `Node::TransplantedFile` writes
-//! them under an index of the new image's own, with nothing decompressed
-//! and nothing compressed.
+//! them under an index of the new image's own, without recompression.
 //!
 //! These read every file back through this crate's reader, from an image
 //! built of another's pclusters, and hold that it is the file that went
@@ -9,20 +8,19 @@
 //! `transplant_oracle.rs` takes the pclusters `mkfs.erofs` wrote, and has
 //! `fsck.erofs` and the kernel read what was built of them.
 
-mod common;
-
-use common::{dir, file, open_image};
+use crate::common::{dir, file, DiskImage};
 use fs_erofs::mkfs::{
     self, BuildOptions, Compression, Content, Node, NodeMeta, Pcluster, Transplant,
     DEFAULT_FILE_MODE,
 };
-use fs_erofs::{DataLayout, Filesystem};
-use std::io::Cursor;
+use fs_erofs::{DataLayout, Filesystem, Inode};
+use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 fn compressing(max_pcluster_bytes: u32) -> BuildOptions {
     BuildOptions {
+        threads: 1,
         compression: Some(Compression {
             lz4hc_level: 12,
             max_pcluster_bytes,
@@ -94,19 +92,53 @@ const FLAT: [(&str, DataLayout); 3] = [
     ("inline", DataLayout::FlatInline),
 ];
 
-fn source(options: BuildOptions) -> Vec<u8> {
+fn source(options: BuildOptions) -> DiskImage {
     let tree = dir(files()
         .iter()
         .map(|(name, data)| (*name, file(data)))
         .collect());
-    mkfs::build_image_with(tree, 12, options).unwrap()
+    DiskImage::build_with(tree, 12, options)
 }
 
-fn read_back(fs: &Filesystem, path: &str) -> Vec<u8> {
+pub(super) fn assert_readback(fs: &Filesystem, path: &str, expected: &[u8]) {
     let inode = fs.lookup_path(path).unwrap();
-    let mut buf = vec![0u8; inode.size as usize];
-    fs.read_file(&inode, 0, &mut buf).unwrap();
-    buf
+    assert_eq!(inode.size, expected.len() as u64, "{path}: size");
+    let mut buffer = [0; 64 << 10];
+    for (index, chunk) in expected.chunks(buffer.len()).enumerate() {
+        let offset = index as u64 * buffer.len() as u64;
+        fs.read_file(&inode, offset, &mut buffer[..chunk.len()])
+            .unwrap();
+        assert!(&buffer[..chunk.len()] == chunk, "{path}: bytes at {offset}");
+    }
+}
+
+pub(super) fn file_content<'a>(fs: &'a Filesystem, inode: Inode) -> Content<'a> {
+    struct FileReader<'a> {
+        fs: &'a Filesystem,
+        inode: Inode,
+        offset: u64,
+    }
+
+    impl Read for FileReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let len = (self.inode.size - self.offset).min(buf.len() as u64) as usize;
+            if len > 0 {
+                self.fs
+                    .read_file(&self.inode, self.offset, &mut buf[..len])
+                    .map_err(std::io::Error::other)?;
+                self.offset += len as u64;
+            }
+            Ok(len)
+        }
+    }
+
+    Content::new(inode.size, move || {
+        Ok(FileReader {
+            fs,
+            inode,
+            offset: 0,
+        })
+    })
 }
 
 fn transplanted(data: Transplant<'_>) -> Node<'_> {
@@ -140,13 +172,18 @@ fn alone(f: Node<'_>) -> Node<'_> {
 
 /// Every file of `from`, transplanted where it can be and read out where
 /// it cannot, with a file of its own between them.
-fn rebuilt(from: &Filesystem, options: BuildOptions) -> Vec<u8> {
+fn rebuilt(from: &Filesystem, options: BuildOptions) -> DiskImage {
     let mut entries = std::collections::BTreeMap::new();
     for (name, _) in files() {
         let inode = from.lookup_path(&format!("/{name}")).unwrap();
         let node = match Transplant::of(from, &inode).unwrap() {
             Some(data) => transplanted(data),
-            None => plain(&read_back(from, &format!("/{name}"))),
+            None => Node::StreamedFile {
+                mode: DEFAULT_FILE_MODE,
+                content: file_content(from, inode),
+                meta: NodeMeta::default(),
+                xattrs: Vec::new(),
+            },
         };
         entries.insert(name.to_string(), node);
     }
@@ -157,23 +194,20 @@ fn rebuilt(from: &Filesystem, options: BuildOptions) -> Vec<u8> {
         meta: NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    mkfs::build_image_with(tree, 12, options).unwrap()
+    DiskImage::build_with(tree, 12, options)
 }
 
-fn assert_every_file_reads_back(img: Vec<u8>) {
-    let fs = open_image(img);
+fn assert_every_file_reads_back(img: DiskImage) {
+    let fs = img.open();
     for (name, data) in files() {
-        assert!(
-            read_back(&fs, &format!("/{name}")) == data,
-            "{name} reads back different"
-        );
+        assert_readback(&fs, &format!("/{name}"), &data);
     }
-    assert!(read_back(&fs, "/new") == text(123_456, 11));
+    assert_readback(&fs, "/new", &text(123_456, 11));
 }
 
 #[test]
 fn a_compressed_file_and_a_flat_one_can_be_transplanted() {
-    let fs = open_image(source(compressing(32 << 10)));
+    let fs = source(compressing(32 << 10)).open();
     for (name, data) in files() {
         let inode = fs.lookup_path(&format!("/{name}")).unwrap();
         let transplant = Transplant::of(&fs, &inode)
@@ -196,8 +230,8 @@ fn a_compressed_file_and_a_flat_one_can_be_transplanted() {
 
 #[test]
 fn a_transplanted_flat_file_is_flat_in_the_image_that_takes_it() {
-    let from = open_image(source(compressing(32 << 10)));
-    let fs = open_image(rebuilt(&from, compressing(32 << 10)));
+    let from = source(compressing(32 << 10)).open();
+    let fs = rebuilt(&from, compressing(32 << 10)).open();
     for (name, layout) in FLAT {
         let inode = fs.lookup_path(&format!("/{name}")).unwrap();
         assert_eq!(inode.format.layout, layout, "{name}");
@@ -207,16 +241,16 @@ fn a_transplanted_flat_file_is_flat_in_the_image_that_takes_it() {
 #[test]
 fn transplanted_files_read_back_from_an_image_that_compresses() {
     for max in [4 << 10, 32 << 10, 1 << 20] {
-        let from = open_image(source(compressing(max)));
+        let from = source(compressing(max)).open();
         assert_every_file_reads_back(rebuilt(&from, compressing(32 << 10)));
     }
 }
 
 #[test]
 fn transplanted_files_read_back_from_an_image_that_compresses_nothing() {
-    let from = open_image(source(compressing(32 << 10)));
+    let from = source(compressing(32 << 10)).open();
     let img = rebuilt(&from, BuildOptions::default());
-    let fs = open_image(img.clone());
+    let fs = img.open();
     // Its own file is stored as it is; the transplanted one is compressed.
     let layout = |path| fs.lookup_path(path).unwrap().format.layout;
     assert_eq!(layout("/new"), DataLayout::FlatInline);
@@ -226,41 +260,65 @@ fn transplanted_files_read_back_from_an_image_that_compresses_nothing() {
 
 #[test]
 fn a_transplanted_image_can_be_transplanted_again() {
-    let first = open_image(source(compressing(32 << 10)));
-    let second = open_image(rebuilt(&first, compressing(32 << 10)));
+    let first = source(compressing(32 << 10)).open();
+    let second = rebuilt(&first, compressing(32 << 10)).open();
     assert_every_file_reads_back(rebuilt(&second, compressing(32 << 10)));
 }
 
 #[test]
 fn a_transplanted_file_takes_the_blocks_its_source_gave_it() {
-    let from = open_image(source(compressing(32 << 10)));
-    let blocks = |fs: &Filesystem| fs.lookup_path("/text").unwrap().raw_u;
-    let to = open_image(rebuilt(&from, compressing(32 << 10)));
-    assert_eq!(blocks(&from), blocks(&to));
+    let source = source(compressing(32 << 10));
+    let from = source.open();
+    let dest = rebuilt(&from, compressing(32 << 10));
+    let to = dest.open();
+    let source_inode = from.lookup_path("/text").unwrap();
+    let dest_inode = to.lookup_path("/text").unwrap();
+    assert_eq!(source_inode.raw_u, dest_inode.raw_u);
+    let source_dev = source.device();
+    let dest_dev = dest.device();
+    let source_map = fs_erofs::ZMap::open(&*source_dev, from.superblock(), &source_inode).unwrap();
+    let dest_map = fs_erofs::ZMap::open(&*dest_dev, to.superblock(), &dest_inode).unwrap();
+    let mut offset = 0;
+    while offset < source_inode.size {
+        let a = source_map.pcluster_extent(&*source_dev, offset).unwrap();
+        let b = dest_map.pcluster_extent(&*dest_dev, offset).unwrap();
+        assert_eq!(a.source_end_byte, b.source_end_byte);
+        assert_eq!(a.cluster_type, b.cluster_type);
+        assert_eq!(a.pcluster_block_count, b.pcluster_block_count);
+        if a.cluster_type == fs_erofs::zmap::Z_EROFS_LCLUSTER_TYPE_HEAD1 {
+            let len = a.pcluster_block_count as usize * 4096;
+            assert_eq!(
+                source.read(u64::from(a.pcluster_blkaddr) * 4096, len),
+                dest.read(u64::from(b.pcluster_blkaddr) * 4096, len),
+                "compressed bytes changed at file offset {offset}"
+            );
+        }
+        offset = a.source_end_byte;
+    }
 }
 
 #[test]
 fn the_same_transplants_build_the_same_bytes_on_any_number_of_threads() {
-    let from = open_image(source(compressing(32 << 10)));
+    let from = source(compressing(32 << 10)).open();
     let with = |threads| BuildOptions {
         threads,
         ..compressing(32 << 10)
     };
-    assert!(rebuilt(&from, with(1)) == rebuilt(&from, with(4)));
+    rebuilt(&from, with(1)).assert_same_as(&rebuilt(&from, with(4)), "thread count");
 }
 
 #[test]
 fn the_blocks_are_opened_once_and_read_once() {
-    let from = open_image(source(compressing(32 << 10)));
+    let from = source(compressing(32 << 10)).open();
     let inode = from.lookup_path("/text").unwrap();
     let transplant = Transplant::of(&from, &inode).unwrap().unwrap();
     let pclusters = transplant.pclusters().to_vec();
     let total: u64 = pclusters.iter().map(|p| p.blocks as u64).sum();
     // Alone in an image, the file's blocks are the first after the
     // superblock's.
-    let img = mkfs::build_image(alone(transplanted(transplant)), 12).unwrap();
-    let fs = open_image(img.clone());
-    let blocks = img[4096..4096 + (total * 4096) as usize].to_vec();
+    let img = DiskImage::build(alone(transplanted(transplant)), 12);
+    let fs = img.open();
+    let blocks = img.read(4096, (total * 4096) as usize);
 
     struct Counted(Cursor<Vec<u8>>, Arc<AtomicUsize>);
     impl std::io::Read for Counted {
@@ -282,11 +340,11 @@ fn the_blocks_are_opened_once_and_read_once() {
         }),
     )
     .unwrap();
-    let rebuilt = mkfs::build_image(alone(transplanted(again)), 12).unwrap();
+    let rebuilt = DiskImage::build(alone(transplanted(again)), 12);
     assert_eq!(opens.load(Ordering::SeqCst), 1);
     assert_eq!(read.load(Ordering::SeqCst), blocks.len());
-    assert!(rebuilt == img);
-    assert!(read_back(&fs, "/f") == text(300_001, 5));
+    rebuilt.assert_same_as(&img, "counted reader");
+    assert_readback(&fs, "/f", &text(300_001, 5));
 }
 
 /// Whether pclusters of 4 KiB blocks, over `blocks` blocks of zeros, are
@@ -349,11 +407,11 @@ fn pclusters_no_file_is_made_of_are_refused() {
 
 #[test]
 fn an_image_of_another_block_size_refuses_the_pclusters() {
-    let from = open_image(source(compressing(32 << 10)));
+    let from = source(compressing(32 << 10)).open();
     let inode = from.lookup_path("/text").unwrap();
     let take = || transplanted(Transplant::of(&from, &inode).unwrap().unwrap());
-    assert!(mkfs::build_image(alone(take()), 12).is_ok());
-    assert!(mkfs::build_image(alone(take()), 13).is_err());
+    assert!(DiskImage::try_build_with(alone(take()), 12, BuildOptions::default()).is_ok());
+    assert!(DiskImage::try_build_with(alone(take()), 13, BuildOptions::default()).is_err());
 }
 
 #[test]
@@ -361,14 +419,54 @@ fn blocks_that_end_early_or_go_on_are_refused() {
     let build = |actual: usize| {
         let data = Transplant::new(
             12,
-            20_000,
-            vec![pcluster(0, 1, true), pcluster(9000, 1, true)],
+            8192,
+            vec![pcluster(0, 1, false), pcluster(4096, 1, false)],
             Content::new(8192, move || Ok(Cursor::new(vec![0u8; actual]))),
         )
         .unwrap();
-        mkfs::build_image(alone(transplanted(data)), 12)
+        DiskImage::try_build_with(alone(transplanted(data)), 12, BuildOptions::default())
     };
     assert!(build(8192).is_ok());
     assert!(build(8191).is_err());
     assert!(build(8193).is_err());
+}
+
+#[test]
+fn damaged_compressed_blocks_are_refused() {
+    let source = source(compressing(32 << 10));
+    let fs = source.open();
+    let inode = fs.lookup_path("/text").unwrap();
+    let dev = source.device();
+    let map = fs_erofs::ZMap::open(&*dev, fs.superblock(), &inode).unwrap();
+    let extent = map.pcluster_extent(&*dev, 0).unwrap();
+    assert!(Transplant::of(&fs, &inode).unwrap().unwrap().pclusters()[0].compressed);
+    fs_erofs_test_support::fill_image_region(
+        source.path(),
+        u64::from(extent.pcluster_blkaddr) * 4096,
+        extent.pcluster_block_count * 4096,
+        0,
+    );
+    let result = Transplant::of(&fs, &inode)
+        .and_then(|data| DiskImage::try_build(alone(transplanted(data.expect("LZ4 layout"))), 12));
+    assert!(result.is_err(), "a corrupt LZ4 block was copied");
+}
+
+#[test]
+fn the_destination_must_allow_the_lz4_match_distance() {
+    let source = source(compressing(32 << 10));
+    let fs = source.open();
+    let inode = fs.lookup_path("/text").unwrap();
+    let data = Transplant::of(&fs, &inode).unwrap().unwrap();
+    let options = BuildOptions {
+        compr_cfgs: Some(mkfs::ComprCfgsConfig {
+            lz4: Some(1),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let result = DiskImage::try_build_with(alone(transplanted(data)), 12, options);
+    assert!(
+        result.is_err(),
+        "the destination advertised a one-byte match distance"
+    );
 }

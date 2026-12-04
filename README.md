@@ -182,11 +182,11 @@ into a `Vec`.
 A file that comes from another image, unchanged, need not be compressed
 again. `Transplant::of` describes the LZ4 pclusters an open image stores it
 in, and `Node::TransplantedFile` writes them as they are, under an index of
-the new image's own. A file stored uncompressed is described as its blocks,
-stored as they are, and stays uncompressed. Where it answers `None` --
-another codec, ztailpacking,
-fragments, a deduplicated extent -- the file is read and written as any
-other:
+the new image's own. The builder decodes each compressed pcluster to
+validate it. It requires the same block size and an LZ4 configuration
+that allows the full match distance. Flat files stay flat. When
+`Transplant::of` returns `None` for layouts such as another codec,
+ztailpacking, fragments or deduplicated extents, use ordinary file content.
 
 ```rust
 use fs_erofs::mkfs::Transplant;

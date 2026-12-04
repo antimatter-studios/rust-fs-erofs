@@ -9,12 +9,11 @@
 //! the legacy index, stored blocks between compressed ones -- and what is
 //! built of them is read by erofs-utils and by Linux.
 
-mod common;
-
-use common::{build_with_mkfs_erofs, dir, file, open_image, stage_image};
-use fs_erofs::mkfs::{self, Content, Node, NodeMeta, Transplant, DEFAULT_FILE_MODE};
+use super::transplant::{assert_readback, file_content};
+use crate::common::{build_with_mkfs_erofs_from, DiskImage};
+use fs_erofs::mkfs::{self, Node, NodeMeta, Transplant, DEFAULT_FILE_MODE};
 use fs_erofs::Filesystem;
-use fs_erofs_test_support::{guest_kernel_read, oracle, sha256_hex};
+use fs_erofs_test_support::oracle;
 
 /// Text that compresses about as well as a configuration file does.
 fn text(len: usize, seed: u64) -> Vec<u8> {
@@ -55,7 +54,7 @@ fn noise(len: usize, seed: u64) -> Vec<u8> {
 /// more than it fills. And three it stores uncompressed, which a transplant
 /// takes as stored blocks: two with a tail inline after the inode, one of
 /// whole blocks alone.
-fn files() -> Vec<(&'static str, Vec<u8>)> {
+pub(super) fn files() -> Vec<(&'static str, Vec<u8>)> {
     let mut mixed = text(70_001, 1);
     mixed.extend(noise(50_000, 2));
     mixed.extend(text(90_000, 3));
@@ -78,19 +77,13 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
 /// The names of [`files`] that `mkfs.erofs` compresses.
 const COMPRESSED: [&str; 6] = ["text", "blocks", "mixed", "tail", "segments", "zeros"];
 
-fn source(args: &[&str]) -> Filesystem {
-    let tree = dir(files()
-        .iter()
-        .map(|(name, data)| (*name, file(data)))
-        .collect());
-    open_image(build_with_mkfs_erofs(args, &tree).bytes)
-}
-
-fn read_back(fs: &Filesystem, path: &str) -> Vec<u8> {
-    let inode = fs.lookup_path(path).unwrap();
-    let mut buf = vec![0u8; inode.size as usize];
-    fs.read_file(&inode, 0, &mut buf).unwrap();
-    buf
+fn source(args: &[&str]) -> DiskImage {
+    build_with_mkfs_erofs_from(args, |root| {
+        std::fs::create_dir(root).unwrap();
+        for (name, data) in files() {
+            std::fs::write(root.join(name), data).unwrap();
+        }
+    })
 }
 
 /// What a rebuild took from its source.
@@ -106,7 +99,7 @@ struct Taken {
 
 /// An image of every file of `from`: its pclusters where a transplant
 /// describes them, its bytes where none does.
-fn rebuilt(from: &Filesystem) -> (Vec<u8>, Taken) {
+fn rebuilt(from: &Filesystem) -> (DiskImage, Taken) {
     let mut taken = Taken::default();
     let mut entries = std::collections::BTreeMap::new();
     for (name, _) in files() {
@@ -130,7 +123,7 @@ fn rebuilt(from: &Filesystem) -> (Vec<u8>, Taken) {
             }
             None => Node::StreamedFile {
                 mode: DEFAULT_FILE_MODE,
-                content: Content::from_bytes(read_back(from, &path)),
+                content: file_content(from, inode),
                 meta: NodeMeta::default(),
                 xattrs: Vec::new(),
             },
@@ -143,7 +136,7 @@ fn rebuilt(from: &Filesystem) -> (Vec<u8>, Taken) {
         meta: NodeMeta::default(),
         xattrs: Vec::new(),
     };
-    (mkfs::build_image(tree, 12).unwrap(), taken)
+    (DiskImage::build(tree, 12), taken)
 }
 
 /// `fsck.erofs --extract` decompresses every pcluster of `image`, and
@@ -162,7 +155,7 @@ fn assert_fsck_decodes_every_file(image: &str, tag: &str) {
 
 /// Each shape of LZ4 image `mkfs.erofs` writes that a transplant takes:
 /// its arguments, and whether its pclusters are of more than one block.
-const SHAPES: [(&str, &[&str], bool); 5] = [
+pub(super) const SHAPES: [(&str, &[&str], bool); 5] = [
     ("one-block", &["-b4096", "-zlz4hc"], false),
     ("16k", &["-b4096", "-zlz4hc,12", "-C16384"], true),
     ("64k", &["-b4096", "-zlz4hc", "-C65536"], true),
@@ -177,12 +170,12 @@ const SHAPES: [(&str, &[&str], bool); 5] = [
 /// An image built of the pclusters of one `mkfs.erofs` wrote, in `shape`,
 /// having held that every file was taken, the compressed ones and those
 /// stored uncompressed, and that the pclusters were of the shape asked for.
-fn transplanted_from(shape: &str) -> Vec<u8> {
+pub(super) fn transplanted_from(shape: &str) -> DiskImage {
     let (tag, args, big) = SHAPES
         .iter()
         .find(|(tag, ..)| *tag == shape)
         .expect("a shape of SHAPES");
-    let (img, mut taken) = rebuilt(&source(args));
+    let (img, mut taken) = rebuilt(&source(args).open());
     taken.names.sort();
     let mut every: Vec<&str> = files().iter().map(|(name, _)| *name).collect();
     every.sort();
@@ -203,39 +196,10 @@ fn transplanted_from(shape: &str) -> Vec<u8> {
 fn fsck_decodes_every_file_transplanted_from_what_mkfs_erofs_wrote() {
     for (tag, ..) in SHAPES {
         let img = transplanted_from(tag);
-        let (path, _guard) = stage_image("transplant", &img);
-        assert_fsck_decodes_every_file(path.to_str().expect("utf-8 path"), tag);
-        let fs = open_image(img);
+        assert_fsck_decodes_every_file(img.path().to_str().expect("utf-8 path"), tag);
+        let fs = img.open();
         for (name, data) in files() {
-            assert!(
-                read_back(&fs, &format!("/{name}")) == data,
-                "[{tag}] {name} reads back different"
-            );
-        }
-    }
-}
-
-#[test]
-fn the_kernel_reads_every_file_transplanted_from_what_mkfs_erofs_wrote() {
-    for (tag, ..) in SHAPES {
-        let img = transplanted_from(tag);
-        let (path, _guard) = stage_image("transplant", &img);
-        let out = guest_kernel_read(
-            path.to_str().expect("utf-8 path"),
-            r#"cd "$MNT" && sha256sum -- *"#,
-        );
-        assert!(
-            out.status.success(),
-            "[{tag}] the kernel could not read the image:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let kernel = String::from_utf8(out.stdout).unwrap();
-        for (name, data) in files() {
-            let want = format!("{}  {name}", sha256_hex(&data));
-            assert!(
-                kernel.lines().any(|l| l == want),
-                "[{tag}] the kernel read {name} as something else:\n{kernel}"
-            );
+            assert_readback(&fs, &format!("/{name}"), &data);
         }
     }
 }
@@ -261,18 +225,14 @@ fn a_file_stored_as_no_transplant_describes_is_none() {
         ),
     ];
     for (tag, args, none) in declined {
-        let (img, taken) = rebuilt(&source(args));
+        let (img, taken) = rebuilt(&source(args).open());
         for name in none {
             assert!(!taken.names.contains(name), "[{tag}] took {name}");
         }
-        let (path, _guard) = stage_image("transplant-none", &img);
-        assert_fsck_decodes_every_file(path.to_str().expect("utf-8 path"), tag);
-        let fs = open_image(img);
+        assert_fsck_decodes_every_file(img.path().to_str().expect("utf-8 path"), tag);
+        let fs = img.open();
         for (name, data) in files() {
-            assert!(
-                read_back(&fs, &format!("/{name}")) == data,
-                "[{tag}] {name} reads back different"
-            );
+            assert_readback(&fs, &format!("/{name}"), &data);
         }
     }
 }
