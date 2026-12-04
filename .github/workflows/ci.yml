@@ -32,10 +32,9 @@ name: CI
 #                tiers that need none — lint, the unit tier, and the
 #                fixture-reading tests. Before the fixtures existed, that
 #                meant aarch64 read no mkfs.erofs image at all.
-#   (weekly)     `chore test:vm`, the whole suite COMPILED AND RUN INSIDE
-#                the guest, is how a macOS host runs a Linux suite. It runs
-#                weekly in guest-suite.yml, not here: it runs no test the
-#                jobs above do not.
+#   (removed)    `chore test:vm`, the whole suite COMPILED AND RUN INSIDE
+#                the guest, is how a macOS host runs a Linux suite. CI does
+#                not run it: it runs no test the jobs above do not.
 #   cli          `chore cli:install` then `chore test:cli`: the command-line
 #                tools built in release mode, staged under every name first
 #                on PATH, and tested AS INSTALLED -- `rust-fs-erofs doctor`

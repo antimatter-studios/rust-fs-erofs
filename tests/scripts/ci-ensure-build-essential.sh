@@ -15,7 +15,6 @@ helper = "scripts/ci-ensure-packages.sh"
 affected = {
     "android.yml": ("android",),
     "ci.yml": ("unit", "fixtures", "test", "test-arm64", "checks"),
-    "guest-suite.yml": ("fixtures", "suite-in-vm"),
     "fixtures-main.yml": ("fixtures",),
     "fuzz.yml": ("fuzz",),
     "real-erofs-performance.yml": ("benchmark",),
