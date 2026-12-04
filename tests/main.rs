@@ -63,6 +63,7 @@ mod stress;
 mod superblock_checksum;
 mod test_contract;
 mod winget_manifests;
+mod writer_eof_index;
 mod writer_kernel;
 mod zero_padding_wiring;
 mod zstd_image;

@@ -31,6 +31,16 @@ fn run_dump(path: &std::path::Path) -> (Option<i32>, String, String) {
 }
 
 #[test]
+fn a_file_ending_inside_a_compressed_block_ends_its_index_as_mkfs_erofs_does() {
+    crate::writer_eof_index::check_compressed_eof_index(|tree| {
+        crate::common::build_with_mkfs_erofs(
+            &["-b4096", "-zlz4hc,12", "-C32768", "-Elegacy-compress"],
+            &tree,
+        )
+    });
+}
+
+#[test]
 fn fsck_passes_on_simple_tree() {
     let img = DiskImage::build(
         dir(vec![
