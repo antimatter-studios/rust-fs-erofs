@@ -1372,6 +1372,66 @@ mod tests {
         img
     }
 
+    // Reference fixtures made with erofs-utils 1.8.6. Create a scratch
+    // directory "src" with a sparse file "zeros.bin" using truncate -s
+    // (16M for b512-c16k, 64K for legacy-zeros). Run mkfs.erofs with
+    // -T0 -U00000000-0000-0000-0000-000000000000 -x-1 --all-root and:
+    //   -zlz4hc -b512 -C16384 erofs-b512-c16k.img src
+    //   -b4096 -zlz4 -Elegacy-compress erofs-legacy-zeros.img src
+    // fsck.erofs --extract reproduced each source file byte for byte.
+    fn assert_sparse_image_reads_as_zeros(image: &[u8], size: usize) {
+        let fs = Filesystem::open(Arc::new(MemDev::new(image.to_vec()))).unwrap();
+        let inode = fs.lookup_path("/zeros.bin").unwrap();
+        assert_eq!(inode.size, size as u64);
+        let mut bytes = vec![0xAA; size];
+        fs.read_file(&inode, 0, &mut bytes).unwrap();
+        assert!(bytes.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn reads_512_byte_blocks_with_16_kib_pclusters() {
+        assert_sparse_image_reads_as_zeros(
+            include_bytes!("../test-disks/erofs-b512-c16k.img"),
+            16 << 20,
+        );
+    }
+
+    #[test]
+    fn reads_an_all_hole_legacy_compressed_file() {
+        assert_sparse_image_reads_as_zeros(
+            include_bytes!("../test-disks/erofs-legacy-zeros.img"),
+            64 << 10,
+        );
+    }
+
+    #[test]
+    fn refuses_a_legacy_lz4_pcluster_with_an_invalid_match_offset() {
+        let mut image = include_bytes!("../test-disks/erofs-legacy-zeros.img").to_vec();
+        // The pcluster at block 1 starts with a token, one literal,
+        // and a two-byte match offset. Zero is an invalid offset.
+        image[4098..4100].fill(0);
+        let fs = Filesystem::open(Arc::new(MemDev::new(image))).unwrap();
+        let inode = fs.lookup_path("/zeros.bin").unwrap();
+        assert!(matches!(
+            fs.read_file(&inode, 0, &mut [0; 1]),
+            Err(Error::BadInode("LZ4 decompression failed"))
+        ));
+    }
+
+    #[test]
+    fn refuses_a_legacy_lz4_pcluster_with_too_few_final_literals() {
+        let mut image = include_bytes!("../test-disks/erofs-legacy-zeros.img").to_vec();
+        // Extend the match by one byte and shorten the final literal
+        // run to four bytes. The decoded length stays at 64 KiB.
+        image[0x1104..0x1106].copy_from_slice(&[0xE8, 0x40]);
+        let fs = Filesystem::open(Arc::new(MemDev::new(image))).unwrap();
+        let inode = fs.lookup_path("/zeros.bin").unwrap();
+        assert!(matches!(
+            fs.read_file(&inode, 0, &mut [0; 1]),
+            Err(Error::BadInode("LZ4 decompression failed"))
+        ));
+    }
+
     /// A symlink's target is a path, and the inode's declared size is
     /// an unvalidated `u64`. `read_symlink_target` allocated it before
     /// reading a byte, so an extended inode declaring 2^56 asked for
