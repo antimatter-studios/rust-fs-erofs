@@ -185,7 +185,10 @@ jobs:
       # job — on a Mac there is no usable host toolchain for these tests
       # either.
       - name: chore test:vm
-        run: chore test:vm
+        run: chore test:vm -- --record-rss
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test-rss.py summary
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with

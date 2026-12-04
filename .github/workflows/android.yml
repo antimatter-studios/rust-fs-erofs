@@ -88,7 +88,12 @@ jobs:
           set -euo pipefail
           echo "${{ steps.fixture.outputs.sha256 }}  tests/fixtures/android-system_dlkm.img" | sha256sum -c -
       - name: chore test:android
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:android
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test-rss.py summary
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with

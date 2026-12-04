@@ -55,6 +55,13 @@ for sibling in $SIBLINGS; do
 done
 
 cd /repo
+# The harness passes guest arguments explicitly. The RSS log travels back
+# through the mounted repository beside the other tier logs.
+if [[ "${1:-}" == --record-rss ]]; then
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 scripts/test-rss.py run"
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="python3 scripts/test-rss.py run"
+    shift
+fi
 # THE PINNED TOOLCHAIN, installed -- or repaired, when an earlier install
 # was interrupted and left its wreckage on the VM's own disk. It is
 # rust-fs-core's family script, the one copy every driver runs, reached
