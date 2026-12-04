@@ -325,6 +325,8 @@ chore lint          # fmt, the agent-core check, clippy
 chore staticlib     # what the app links
 ```
 
+`chore prove` runs every Linux CI task in order, keeps going after a failure, and ends with a verdict naming each task and its log. The runner is `scripts/prove.sh`, ported from rust-fs-core #524 because no pinned core ref ships it, and `tests/scripts/test-prove-covers-ci.sh` fails when a Linux CI command has no task in it.
+
 CI runs `test` and `validate-mkfs-bin`, aggregated by `ci-ok`.
 
 ## The oracle is erofs-utils
