@@ -11,7 +11,7 @@
 use crate::cli_support::*;
 use crate::common::{dir, file, symlink, DiskImage};
 use fs_erofs_test_support::{
-    assert_file_bytes, assert_image_unchanged, copy_sparse_at, snapshot_image,
+    assert_file_bytes, assert_image_unchanged, copy_sparse_at, snapshot_image, ScratchDir,
 };
 use std::process::Output;
 
@@ -34,9 +34,9 @@ fn image() -> (String, DiskImage) {
     (path, image)
 }
 
-fn run(image: &str, args: &[&str]) -> Output {
+fn run(image: impl AsRef<std::path::Path>, args: &[&str]) -> Output {
     tool("fs.erofs")
-        .arg(image)
+        .arg(image.as_ref())
         .args(args)
         .output()
         .expect("spawn fs.erofs")
@@ -194,6 +194,47 @@ fn every_verb_that_would_change_the_image_is_refused_as_read_only() {
 }
 
 #[test]
+fn write_atomic_is_refused_before_opening_the_image() {
+    let scratch = ScratchDir::new("write-atomic");
+    let (_, image) = image();
+    let valid = image.path().to_path_buf();
+    let before_valid = snapshot_image(&valid);
+    let invalid = scratch.join("invalid.img");
+    std::fs::write(&invalid, b"not a filesystem image").unwrap();
+    let before_invalid = snapshot_image(&invalid);
+    let missing = scratch.join("missing.img");
+
+    for args in [
+        &["write", "--atomic", "/new"][..],
+        &["write", "--atomic", "--at", "0", "/new"],
+    ] {
+        for target in [&valid, &invalid, &missing] {
+            let err = refused(&run(target, args), 3);
+            assert!(
+                err.contains("EROFS is read-only"),
+                "{} {args:?}: {err}",
+                target.display()
+            );
+        }
+        assert_image_unchanged(&valid, &before_valid, "atomic write changed the image");
+        assert_image_unchanged(
+            &invalid,
+            &before_invalid,
+            "atomic write changed invalid input",
+        );
+        assert!(!missing.exists());
+    }
+}
+
+#[test]
+fn write_help_lists_atomic() {
+    let help = run(image_path("atomic-help"), &["write", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    let text = stdout(&help);
+    assert!(text.contains("--atomic"), "{text}");
+}
+
+#[test]
 fn offset_reaches_an_image_embedded_in_a_larger_one() {
     let (_, image) = image();
     let img = image_path("embedded");
@@ -211,7 +252,7 @@ fn offset_reaches_an_image_embedded_in_a_larger_one() {
 #[test]
 fn a_missing_or_foreign_or_damaged_image_is_a_structured_failure() {
     let (_, image) = image();
-    assert!(refused(&run(&image_path("never-created"), &["ls"]), 1).contains("open "));
+    assert!(refused(&run(image_path("never-created"), &["ls"]), 1).contains("open "));
 
     let zeros = image_path("zeros");
     std::fs::write(&zeros, vec![0u8; 8192]).unwrap();
