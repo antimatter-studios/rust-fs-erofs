@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// One compressing thread: the default, a thread per core, would multiply by
 /// the number of tests running (#331). `any_thread_count_builds_the_same_bytes`
 /// is where more than one is covered.
-fn options() -> BuildOptions {
+pub(crate) fn options() -> BuildOptions {
     BuildOptions {
         compression: Some(Compression::LZ4HC_12_32K),
         threads: 1,

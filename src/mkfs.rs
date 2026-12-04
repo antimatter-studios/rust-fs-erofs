@@ -1296,6 +1296,15 @@ fn compress_segment(
 /// one that started before it. Each pcluster takes more than a block of
 /// the file but the last of a segment, which ends on a block boundary, so
 /// no two start in one lcluster.
+///
+/// A file that ends inside a block its last pcluster does not start in
+/// gets a PLAIN head there, at the end of the file, as `mkfs.erofs`
+/// writes: older kernels, 5.10 among them, decompress a pcluster with no
+/// head after it to the end of the block the file ends in, which is more
+/// than its compressed data holds, and fail the read. The head is of no
+/// pcluster (`pcluster_idx` one past the last) and names block 0, as
+/// `mkfs.erofs` has it: it maps only what is past the end, so nothing
+/// reads its block.
 fn index_pclusters(
     pclusters: &[(u64, PclusterPlan)],
     size: u64,
@@ -1328,6 +1337,16 @@ fn index_pclusters(
                     .map_err(|_| Error::BadInode("pcluster spans more than 65535 lclusters"))?,
                 pcluster_idx: owner.0,
             }),
+        }
+    }
+    let tail = size % bs;
+    if let Some(last) = entries.last_mut() {
+        if tail > 0 && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD {
+            *last = LclusterIndexEntry {
+                cluster_type: Z_EROFS_LCLUSTER_TYPE_PLAIN,
+                clusterofs_or_delta0: tail as u16,
+                pcluster_idx: pclusters.len() as u32,
+            };
         }
     }
     Ok(entries)
