@@ -16,7 +16,7 @@ bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 command -v jq >/dev/null || { echo "ci-verdict: jq is required (apt-get install jq)"; exit 1; }
 
 # needs JSON: every job with one result, then the named jobs overridden.
-JOBS="changes-gate changes below-gate below unit-gate unit fixtures-gate fixtures test-gate test test-arm64-gate test-arm64 suite-in-vm-gate suite-in-vm cli-windows-x86_64-gate cli-windows-x86_64 cli-windows-arm64-gate cli-windows-arm64 checks-gate checks"
+JOBS="changes-gate changes below-gate below unit-gate unit fixtures-gate fixtures test-gate test test-arm64-gate test-arm64 cli-windows-x86_64-gate cli-windows-x86_64 cli-windows-arm64-gate cli-windows-arm64 checks-gate checks"
 needs() {
   local over="$1" res="$2" out="{" sep="" j r
   for j in $JOBS; do
@@ -44,7 +44,7 @@ for j in $JOBS; do
   verdict red true  "$j" cancelled
   verdict red false "$j" failure        # documentation only still fails a failure
 done
-verdict green false "fixtures test test-arm64 suite-in-vm" skipped   # documentation only
+verdict green false "fixtures test test-arm64" skipped   # documentation only
 
 # THE TOP OF A STACK RUNS EVERYTHING, A LOWER LAYER THE FAST CHECKS
 # (owner-approved trial, 2026-11-20). With HEAVY=false the heavy jobs'
