@@ -349,6 +349,9 @@ pub struct LClusterEntry {
     pub cblkcnt: Option<u32>,
 }
 
+/// Largest NONHEAD lookback that keeps the CBLKCNT marker bit clear.
+const NONHEAD_SATURATED_DELTA: u64 = (Z_EROFS_LI_D0_CBLKCNT - 1) as u64;
+
 /// Resolved physical-cluster mapping for a file byte offset.
 #[derive(Debug, Clone, Copy)]
 pub struct ClusterMapping {
@@ -1250,22 +1253,16 @@ impl<'a> ZMap<'a> {
             | Z_EROFS_LCLUSTER_TYPE_HEAD1
             | Z_EROFS_LCLUSTER_TYPE_HEAD2 => (entry.u_raw, entry.cluster_type),
             Z_EROFS_LCLUSTER_TYPE_NONHEAD => {
-                // CBLKCNT-marker NONHEAD entries have implicit
-                // delta[0] = 1 (they always sit one lcluster after
-                // their head); other NONHEAD entries carry delta[0]
-                // in the low 16 bits of `u_raw`.
-                let delta0 = if entry.cblkcnt.is_some() {
-                    1u64
-                } else {
-                    (entry.u_raw & 0xFFFF) as u64
-                };
-                if delta0 == 0 || delta0 > lcluster_idx {
-                    return Err(Error::BadInode("NONHEAD delta out of range"));
-                }
-                let head_idx = lcluster_idx - delta0;
-                let head_entry = self.read_lcluster(dev, head_idx)?;
-                if !is_head_or_plain(head_entry.cluster_type) {
-                    return Err(Error::BadInode("NONHEAD does not lead to HEAD"));
+                let (head_idx, head_entry) = self.resolve_nonhead(dev, lcluster_idx, entry)?;
+                // A saturated lookback can pass an intervening HEAD.
+                // The extent reader already scans for that boundary.
+                // This mapping needs the same check for long lookbacks.
+                if lcluster_idx - head_idx >= NONHEAD_SATURATED_DELTA {
+                    for index in (head_idx + 1)..lcluster_idx {
+                        if is_head_or_plain(self.read_lcluster(dev, index)?.cluster_type) {
+                            return Err(Error::BadInode("NONHEAD lookback skips an owning HEAD"));
+                        }
+                    }
                 }
                 (head_entry.u_raw, head_entry.cluster_type)
             }
@@ -1278,6 +1275,45 @@ impl<'a> ZMap<'a> {
             pcluster_blocks: 1,
             lcluster_idx,
         })
+    }
+
+    /// Follow a NONHEAD's lookback to its HEAD or PLAIN entry.
+    fn resolve_nonhead<R: BlockRead + ?Sized>(
+        &self,
+        dev: &R,
+        mut index: u64,
+        mut entry: LClusterEntry,
+    ) -> Result<(u64, LClusterEntry)> {
+        let start = index;
+        let max_distance = crate::fs::MAX_PCLUSTER_SIZE.div_ceil(self.lcluster_size());
+        loop {
+            let delta = if entry.cblkcnt.is_some() {
+                1
+            } else {
+                u64::from(entry.u_raw & 0xFFFF)
+            };
+            if delta == 0 || delta > index {
+                return Err(Error::BadInode("NONHEAD delta out of range"));
+            }
+            index -= delta;
+            if start - index > max_distance {
+                return Err(Error::BadInode(
+                    "NONHEAD lookback exceeds maximum pcluster span",
+                ));
+            }
+            entry = self.read_lcluster(dev, index)?;
+            if is_head_or_plain(entry.cluster_type) {
+                return Ok((index, entry));
+            }
+            // Long runs cap delta at CBLKCNT - 1 to avoid using the
+            // marker bit. A compact pack's final entry derives its
+            // delta from its predecessor and can be one larger.
+            let limited_by_encoding = delta == NONHEAD_SATURATED_DELTA
+                || (self.format == IndexFormat::Compact && delta == NONHEAD_SATURATED_DELTA + 1);
+            if entry.cluster_type != Z_EROFS_LCLUSTER_TYPE_NONHEAD || !limited_by_encoding {
+                return Err(Error::BadInode("NONHEAD does not lead to HEAD"));
+            }
+        }
     }
 
     /// Resolve the FULL physical-cluster extent that owns `file_offset`.
@@ -1342,23 +1378,7 @@ impl<'a> ZMap<'a> {
                     break (lcluster_idx, entry);
                 }
                 Z_EROFS_LCLUSTER_TYPE_NONHEAD => {
-                    // CBLKCNT-marker entries carry an implicit
-                    // delta[0] = 1. Other NONHEADs carry delta[0] in
-                    // their `u_raw`'s low 16 bits.
-                    let delta0 = if entry.cblkcnt.is_some() {
-                        1u64
-                    } else {
-                        (entry.u_raw & 0xFFFF) as u64
-                    };
-                    if delta0 == 0 || delta0 > lcluster_idx {
-                        return Err(Error::BadInode("NONHEAD delta out of range"));
-                    }
-                    let head_idx = lcluster_idx - delta0;
-                    let head_entry = self.read_lcluster(dev, head_idx)?;
-                    if !is_head_or_plain(head_entry.cluster_type) {
-                        return Err(Error::BadInode("NONHEAD does not lead to HEAD"));
-                    }
-                    break (head_idx, head_entry);
+                    break self.resolve_nonhead(dev, lcluster_idx, entry)?;
                 }
                 _ => return Err(Error::BadInode("invalid cluster type bits")),
             }
@@ -2577,6 +2597,48 @@ mod tests {
         let inode = Inode::read(&dev, &sb, 0).unwrap();
         let zmap = ZMap::open(&dev, &sb, &inode).unwrap();
         assert!(matches!(zmap.map(&dev, 0), Err(Error::BadInode(_))));
+    }
+
+    #[test]
+    fn refuses_a_short_nonhead_lookback_to_another_nonhead() {
+        let head = encode_lcluster(Z_EROFS_LCLUSTER_TYPE_HEAD1 as u16, 0, 7);
+        let nonhead = encode_lcluster(Z_EROFS_LCLUSTER_TYPE_NONHEAD as u16, 0, 1);
+        // Entry 2 should point directly to entry 0 with delta=2.
+        let dev = MemDev::new(build_zmap_image(3 * 4096, 0, 0, &[head, nonhead, nonhead]));
+        let sb = crate::superblock::read(&dev).unwrap();
+        let inode = Inode::read(&dev, &sb, 0).unwrap();
+        let zmap = ZMap::open(&dev, &sb, &inode).unwrap();
+        assert!(matches!(
+            zmap.pcluster_extent(&dev, 2 * 4096),
+            Err(Error::BadInode("NONHEAD does not lead to HEAD"))
+        ));
+    }
+
+    #[test]
+    fn refuses_a_saturated_nonhead_lookback_that_skips_a_head() {
+        let head = (Z_EROFS_LCLUSTER_TYPE_HEAD1, 0);
+        let nonhead = |delta| (Z_EROFS_LCLUSTER_TYPE_NONHEAD, delta);
+        let mut packs = Vec::new();
+        packs.push(build_compact_4b_pack(12, [head, nonhead(1)], 6));
+        packs.push(build_compact_4b_pack(12, [head, nonhead(1)], 7));
+        for index in (4..2048).step_by(2) {
+            packs.push(build_compact_4b_pack(
+                12,
+                [nonhead(index - 2), nonhead(1)],
+                8,
+            ));
+        }
+        // The real owner is HEAD 2. A corrupt saturated delta lands
+        // on NONHEAD 1, whose own lookback leads to HEAD 0.
+        packs.push(build_compact_4b_pack(12, [nonhead(2047), head], 8));
+        let dev = MemDev::new(build_compact_4b_image(2049 * 4096, 0, 0, &packs, 0, &[]));
+        let sb = crate::superblock::read(&dev).unwrap();
+        let inode = Inode::read(&dev, &sb, 0).unwrap();
+        let zmap = ZMap::open(&dev, &sb, &inode).unwrap();
+        assert!(matches!(
+            zmap.map(&dev, 2048 * 4096),
+            Err(Error::BadInode(_))
+        ));
     }
 
     #[test]

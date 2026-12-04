@@ -159,10 +159,15 @@ fn decompress_lz4(input: &[u8], output: &mut [u8], zero_padding: bool, prefix: b
         input
     };
     if prefix {
-        return lz4_decode_prefix(real_input, output);
+        return lz4_decode_to_len(real_input, output, true);
     }
-    let written = lz4_flex::block::decompress_into(real_input, output)
-        .map_err(|_| Error::BadInode("LZ4 decompression failed"))?;
+    let written = match lz4_flex::block::decompress_into(real_input, output) {
+        Ok(written) => written,
+        // Without leading padding, mkfs.erofs stores the LZ4 block at
+        // the start of the pcluster and pads the remainder with zeros.
+        Err(_) if !zero_padding => return lz4_decode_to_len(real_input, output, false),
+        Err(_) => return Err(Error::BadInode("LZ4 decompression failed")),
+    };
     // Caller sized `output` to the exact decompressed length; a short
     // write means the compressed payload didn't expand to fill it.
     if written != output.len() {
@@ -171,7 +176,7 @@ fn decompress_lz4(input: &[u8], output: &mut [u8], zero_padding: bool, prefix: b
     Ok(())
 }
 
-/// Decode an LZ4 block until `output` is full, and stop there.
+/// Decode an LZ4 block using its expected output length.
 ///
 /// `lz4_flex` has no partial mode: it refuses a block that decodes to
 /// more than the buffer it is given, which is exactly the shape a
@@ -186,7 +191,7 @@ fn decompress_lz4(input: &[u8], output: &mut [u8], zero_padding: bool, prefix: b
 /// run past the end of the input, an offset of zero or behind the start
 /// of the output, and an input that runs out before `output` is full are
 /// all refused, as `lz4_flex` would refuse them.
-fn lz4_decode_prefix(input: &[u8], output: &mut [u8]) -> Result<()> {
+fn lz4_decode_to_len(input: &[u8], output: &mut [u8], prefix: bool) -> Result<()> {
     const FAILED: Error = Error::BadInode("LZ4 decompression failed");
     fn length(input: &[u8], ip: &mut usize, mut len: usize) -> Result<usize> {
         if len != 15 {
@@ -211,12 +216,18 @@ fn lz4_decode_prefix(input: &[u8], output: &mut [u8]) -> Result<()> {
         if literal_end > input.len() {
             return Err(FAILED);
         }
+        if !prefix && literals > end - op {
+            return Err(FAILED);
+        }
         let take = literals.min(end - op);
         output[op..op + take].copy_from_slice(&input[ip..ip + take]);
         op += take;
         ip = literal_end;
         if op == end {
-            break;
+            if !prefix && input[ip..].iter().any(|&byte| byte != 0) {
+                return Err(FAILED);
+            }
+            return Ok(());
         }
         // Only the last sequence may end after its literals, and this
         // one has not filled `output`: the extent is longer than the
@@ -232,6 +243,14 @@ fn lz4_decode_prefix(input: &[u8], output: &mut [u8]) -> Result<()> {
         let matched = length(input, &mut ip, (token & 0x0F) as usize)?
             .checked_add(4)
             .ok_or(FAILED)?;
+        // A whole LZ4 block ends with at least five literal bytes
+        // after its last match, which starts at least twelve bytes
+        // before the end. Prefix reads can stop within a match.
+        // See lz4_Block_format.md, "End of block conditions".
+        let remaining = end - op;
+        if !prefix && (remaining < 12 || matched > remaining - 5) {
+            return Err(FAILED);
+        }
         let take = matched.min(end - op);
         if offset >= take {
             output.copy_within(op - offset..op - offset + take, op);
@@ -243,7 +262,11 @@ fn lz4_decode_prefix(input: &[u8], output: &mut [u8]) -> Result<()> {
         }
         op += take;
     }
-    Ok(())
+    if prefix {
+        Ok(())
+    } else {
+        Err(FAILED)
+    }
 }
 
 /// Strip the zero pad EROFS puts *before* a compressed frame, and
