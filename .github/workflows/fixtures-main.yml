@@ -55,7 +55,13 @@ jobs:
       # what main saved (fixtures-main.yml), never what another queue branch saved.
       - name: The key of the fixtures
         id: key
-        run: echo "key=$(scripts/fixtures-key.sh)" >> "$GITHUB_OUTPUT"
+        # The harness follows a moving tag: the key holds the commit it named
+        # now, and `chore siblings` later in this job checks out that commit.
+        run: |
+          set -euo pipefail
+          sha="$(scripts/fixtures-key.sh --harness-sha)"
+          echo "LINUX_HARNESS_SHA=$sha" >> "$GITHUB_ENV"
+          echo "key=$(LINUX_HARNESS_SHA="$sha" scripts/fixtures-key.sh)" >> "$GITHUB_OUTPUT"
       - name: Fixtures built before
         id: before
         uses: actions/cache/restore@v4
@@ -95,7 +101,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.11.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: KVM, QEMU and Vagrant
         if: steps.whole.outputs.good != 'true'
         id: vm-host
