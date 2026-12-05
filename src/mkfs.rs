@@ -47,6 +47,7 @@ use crate::superblock::{
     EROFS_FEATURE_INCOMPAT_ZERO_PADDING, EROFS_SUPER_BLOCK_SIZE, EROFS_SUPER_MAGIC_V1,
     EROFS_SUPER_OFFSET,
 };
+pub use crate::transplant::{Pcluster, Transplant};
 pub use crate::xattr::XattrLongPrefix;
 use crate::xattr::{XATTR_ENTRY_ALIGN, XATTR_HEADER_SIZE};
 use crate::zmap::{
@@ -145,14 +146,48 @@ pub enum Node<'a> {
     /// tar link entry names the file it links to, never a link.
     HardLink { target: String },
     /// A regular file whose bytes come from a reader, opened when the
-    /// writer reaches it and read once, straight into the image. Laid out
-    /// exactly as a [`Node::File`] holding the same bytes would be.
+    /// writer reaches it and read once, straight into the image.
+    /// [`Node::transplanted_file`] supplies content already laid out.
     StreamedFile {
         mode: u16,
         content: Content<'a>,
         meta: NodeMeta,
         xattrs: Vec<XattrSpec>,
     },
+}
+
+impl<'a> Node<'a> {
+    /// A streamed file whose stored blocks or LZ4 pclusters come from
+    /// another image with the same block size. The builder validates any
+    /// compressed pclusters and writes their original bytes.
+    pub fn transplanted_file(
+        mode: u16,
+        data: Transplant<'a>,
+        meta: NodeMeta,
+        xattrs: Vec<XattrSpec>,
+    ) -> Self {
+        Self::StreamedFile {
+            mode,
+            content: Content {
+                size: data.size,
+                legacy_lz4: false,
+                transplant: Some(Box::new(TransplantLayout {
+                    blkszbits: data.blkszbits,
+                    pclusters: data.pclusters,
+                    source_path: data.source_path,
+                })),
+                open: data.blocks.open,
+            },
+            meta,
+            xattrs,
+        }
+    }
+}
+
+struct TransplantLayout {
+    blkszbits: u8,
+    pclusters: Vec<Pcluster>,
+    source_path: Option<Box<str>>,
 }
 
 /// A regular file's content: its size, known up front, and a way to open
@@ -171,6 +206,7 @@ pub enum Node<'a> {
 pub struct Content<'a> {
     size: u64,
     legacy_lz4: bool,
+    transplant: Option<Box<TransplantLayout>>,
     open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send + 'a>> + Send + 'a>,
 }
 
@@ -184,6 +220,7 @@ impl<'a> Content<'a> {
         Self {
             size,
             legacy_lz4: false,
+            transplant: None,
             open: Box::new(move || open().map(|r| Box::new(r) as Box<dyn Read + Send + 'a>)),
         }
     }
@@ -200,6 +237,10 @@ impl<'a> Content<'a> {
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let size = bytes.len() as u64;
         Self::new(size, move || Ok(std::io::Cursor::new(bytes)))
+    }
+
+    pub(crate) fn is_transplant(&self) -> bool {
+        self.transplant.is_some()
     }
 
     /// The content's length in bytes.
@@ -449,7 +490,8 @@ pub struct BuildOptions {
     /// [`Node::StreamedFile`] -- is compressed as `mkfs.erofs
     /// -zlz4hc,LEVEL -C BYTES` compresses it. `None` stores them as they
     /// are. [`Node::CompressedFile`] keeps the codec and shape its own
-    /// spec names either way.
+    /// spec names either way, and a [`Node::transplanted_file`] the
+    /// pclusters it came with.
     pub compression: Option<Compression>,
 
     /// Threads that compress, when [`Self::compression`] is set; 0 means
@@ -702,13 +744,20 @@ pub fn build_image_to<W: Write + Seek>(
     let mut any_compressed = false;
     let mut any_inline_tail = false;
     let mut any_streamed_compressed = false;
+    // Transplanted pclusters are written in turn with the compressed
+    // ones, so they go through the pipeline too: one with no compressors,
+    // when nothing is compressed.
+    let any_transplant = plan
+        .iter()
+        .any(|n| matches!(&n.kind, PlanKind::Transplant { .. }));
     std::thread::scope(|scope| -> Result<()> {
-        let mut pipeline = compression.map(|c| Pipeline::new(scope, c, threads, bs));
+        let mut pipeline = (compression.is_some() || any_transplant)
+            .then(|| Pipeline::new(scope, compression, threads, bs));
         for i in 0..plan.len() {
             // A file of more than a block goes to the compressors; a file
             // of a block or less cannot be stored in fewer blocks, so it
             // is never compressed.
-            let compressed = pipeline.is_some()
+            let compressed = compression.is_some()
                 && matches!(
                     &plan[i].kind,
                     PlanKind::File { size, content: Some(content), layout: FileLayout::FlatPlain }
@@ -730,6 +779,7 @@ pub fn build_image_to<W: Write + Seek>(
             let body = &mut bodies[i];
             let mut place = std::mem::take(&mut placements[i]);
             let mut to_compress: Option<Content> = None;
+            let mut to_transplant = None;
             match &mut plan[i].kind {
                 PlanKind::File { content, .. }
                     if content.as_ref().is_some_and(|content| content.legacy_lz4) =>
@@ -743,6 +793,21 @@ pub fn build_image_to<W: Write + Seek>(
                         &mut next_data_block,
                     )?;
                     any_compressed = true;
+                }
+                PlanKind::Transplant {
+                    blkszbits,
+                    pclusters,
+                    blocks,
+                    source_path,
+                    ..
+                } => {
+                    let blocks = blocks.take().expect("a file's blocks are read once");
+                    to_transplant = Some((
+                        *blkszbits,
+                        std::mem::take(pclusters),
+                        blocks,
+                        source_path.take(),
+                    ));
                 }
                 PlanKind::File { content, .. } if compressed => {
                     to_compress = content.take();
@@ -843,6 +908,39 @@ pub fn build_image_to<W: Write + Seek>(
                     &mut placements,
                     &mut next_data_block,
                 )?;
+            }
+            if let (Some((bits, pclusters, blocks, source_path)), Some(pipeline)) =
+                (to_transplant, &mut pipeline)
+            {
+                let result = if bits != blkszbits {
+                    Err(Error::BadInode(
+                        "transplanted pclusters are of another block size than the image",
+                    ))
+                } else if pclusters.iter().any(|p| p.compressed)
+                    && options
+                        .compr_cfgs
+                        .and_then(|cfg| cfg.lz4)
+                        .is_some_and(|distance| distance < u16::MAX)
+                {
+                    Err(Error::BadSuperblock(
+                        "transplanted LZ4 requires a full match distance in the destination",
+                    ))
+                } else {
+                    pipeline.add_transplant(
+                        i,
+                        pclusters,
+                        blocks,
+                        &mut out,
+                        &mut plan,
+                        &mut bodies,
+                        &mut placements,
+                        &mut next_data_block,
+                    )
+                };
+                result.map_err(|err| {
+                    let path = source_path.map_or_else(|| plan_path(&plan, i), String::from);
+                    io_error(std::io::Error::other(format!("transplant {path:?}: {err}")))
+                })?;
             }
         }
         if let Some(mut pipeline) = pipeline {
@@ -1341,7 +1439,11 @@ fn index_pclusters(
     }
     let tail = size % bs;
     if let Some(last) = entries.last_mut() {
-        if tail > 0 && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD {
+        if tail > 0
+            && last.cluster_type == Z_EROFS_LCLUSTER_TYPE_NONHEAD
+            && !(last.clusterofs_or_delta0 == 1
+                && pclusters[last.pcluster_idx as usize].1.pcluster_block_count > 1)
+        {
             *last = LclusterIndexEntry {
                 cluster_type: Z_EROFS_LCLUSTER_TYPE_PLAIN,
                 clusterofs_or_delta0: tail as u16,
@@ -1387,6 +1489,9 @@ fn compression_threads(asked: usize) -> usize {
 }
 
 enum Compressors {
+    /// Nothing is compressed: the pipeline only writes transplanted
+    /// pclusters in their turn.
+    None,
     Here(Lz4Hc),
     Pool {
         jobs: Option<std::sync::mpsc::SyncSender<(u64, Vec<u8>)>>,
@@ -1402,7 +1507,8 @@ enum Compressors {
 /// At most `max_in_flight` segments are read and not yet written: the
 /// memory compression adds is that many segments and their output.
 struct Pipeline {
-    compression: Compression,
+    /// How files are compressed; `None` when none is.
+    compression: Option<Compression>,
     bs: u64,
     compressors: Compressors,
     max_in_flight: usize,
@@ -1417,14 +1523,12 @@ struct Pipeline {
 impl Pipeline {
     fn new<'scope>(
         scope: &'scope std::thread::Scope<'scope, '_>,
-        compression: Compression,
+        compression: Option<Compression>,
         threads: usize,
         bs: u64,
     ) -> Self {
-        let max = compression.max_pcluster_bytes as usize;
-        let compressors = if threads <= 1 {
-            Compressors::Here(Lz4Hc::new(compression.lz4hc_level))
-        } else {
+        let compressors = if let Some(compression) = compression.filter(|_| threads > 1) {
+            let max = compression.max_pcluster_bytes as usize;
             let (jobs, job_queue) = std::sync::mpsc::sync_channel::<(u64, Vec<u8>)>(threads);
             let job_queue = std::sync::Arc::new(std::sync::Mutex::new(job_queue));
             let (done, results) = std::sync::mpsc::channel();
@@ -1445,6 +1549,11 @@ impl Pipeline {
             Compressors::Pool {
                 jobs: Some(jobs),
                 results,
+            }
+        } else {
+            match compression {
+                Some(compression) => Compressors::Here(Lz4Hc::new(compression.lz4hc_level)),
+                None => Compressors::None,
             }
         };
         Self {
@@ -1504,9 +1613,14 @@ impl Pipeline {
             let id = self.next_id;
             self.next_id += 1;
             match &mut self.compressors {
+                Compressors::None => {
+                    return Err(Error::BadInode("a file to compress, and no compression"));
+                }
                 Compressors::Here(encoder) => {
-                    let max = self.compression.max_pcluster_bytes as usize;
-                    let pieces = compress_segment(encoder, &segment, self.bs, max);
+                    let max = self
+                        .compression
+                        .map_or(self.bs, |c| c.max_pcluster_bytes as u64);
+                    let pieces = compress_segment(encoder, &segment, self.bs, max as usize);
                     self.done.insert(id, pieces);
                 }
                 Compressors::Pool { jobs, .. } => {
@@ -1525,6 +1639,89 @@ impl Pipeline {
         }
         if reader.read(&mut [0u8; 1]).map_err(io_error)? != 0 {
             return Err(Error::BadInode("file content is longer than its size"));
+        }
+        Ok(())
+    }
+
+    /// Validate and write one pcluster at a time, after earlier compression
+    /// jobs have been written. The output keeps the original compressed bytes.
+    #[allow(clippy::too_many_arguments)]
+    fn add_transplant<W: Write + Seek>(
+        &mut self,
+        node: usize,
+        pclusters: Vec<Pcluster>,
+        blocks: Content,
+        out: &mut ImageSink<'_, W>,
+        plan: &mut [PlanNode],
+        bodies: &mut [InodeBody],
+        placements: &mut [Placement],
+        next_data_block: &mut u64,
+    ) -> Result<()> {
+        let bs = self.bs;
+        let size = match &plan[node].kind {
+            PlanKind::Transplant { size, .. } => *size,
+            _ => unreachable!("only a transplanted file's blocks come here"),
+        };
+        self.drain(out, plan, bodies, placements, next_data_block)?;
+        let mut reader = (blocks.open)().map_err(io_error)?;
+        self.files.insert(
+            node,
+            FileInFlight {
+                size,
+                start: 0,
+                pclusters: Vec::new(),
+                addrs: Vec::new(),
+                last: Vec::new(),
+            },
+        );
+        let mut decoded = Vec::new();
+        for (next, p) in pclusters.iter().enumerate() {
+            let span = (u64::from(p.blocks) * bs) as usize;
+            let end = pclusters.get(next + 1).map_or(size, |after| after.offset);
+            let len = crate::fs::pcluster_span(p.offset, end)?;
+            let mut bytes = vec![0u8; span];
+            reader.read_exact(&mut bytes).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    Error::BadInode("transplanted blocks are fewer than their size")
+                } else {
+                    io_error(e)
+                }
+            })?;
+            let cluster_type = if p.compressed {
+                decoded.resize(len, 0);
+                crate::decompress::decompress(
+                    crate::decompress::Algorithm::Lz4,
+                    &bytes,
+                    &mut decoded,
+                )?;
+                Z_EROFS_LCLUSTER_TYPE_HEAD1
+            } else {
+                bytes.truncate(len);
+                Z_EROFS_LCLUSTER_TYPE_PLAIN
+            };
+            let id = self.next_id;
+            self.next_id += 1;
+            self.done.insert(
+                id,
+                vec![Piece {
+                    cluster_type,
+                    len,
+                    blocks: u64::from(p.blocks),
+                    bytes,
+                }],
+            );
+            self.queue.push_back(InFlight {
+                node,
+                offset: p.offset,
+                id,
+                last: next + 1 == pclusters.len(),
+            });
+            self.retire_one(out, plan, bodies, placements, next_data_block)?;
+        }
+        if reader.read(&mut [0u8; 1]).map_err(io_error)? != 0 {
+            return Err(Error::BadInode(
+                "transplanted blocks are more than their size",
+            ));
         }
         Ok(())
     }
@@ -1569,7 +1766,7 @@ impl Pipeline {
                 break pieces;
             }
             let Compressors::Pool { results, .. } = &self.compressors else {
-                unreachable!("compressed here as soon as it was read");
+                unreachable!("made here as soon as it was read");
             };
             let (id, pieces) = results
                 .recv()
@@ -1612,10 +1809,12 @@ impl Pipeline {
     }
 
     /// Describe a file whose every segment is written. When every pcluster
-    /// is PLAIN, each holds the next block of the file from offset 0, so
-    /// the file is in the image exactly as an uncompressed file is: it is
-    /// described as one, its last partial block inline when that fits,
-    /// and nothing is read twice.
+    /// is PLAIN and starts on a block of the file, each holds the next
+    /// block of the file from offset 0, so the file is in the image
+    /// exactly as an uncompressed file is: it is described as one, its
+    /// last partial block inline when that fits, and nothing is read
+    /// twice. (Compressed here, PLAIN pclusters with none compressed
+    /// between them always start on a block; transplanted ones need not.)
     fn settle(
         &mut self,
         i: usize,
@@ -1631,8 +1830,15 @@ impl Pipeline {
         if file
             .pclusters
             .iter()
-            .all(|(_, p)| p.cluster_type == Z_EROFS_LCLUSTER_TYPE_PLAIN)
+            .all(|(at, p)| p.cluster_type == Z_EROFS_LCLUSTER_TYPE_PLAIN && at % bs == 0)
         {
+            if matches!(plan[i].kind, PlanKind::Transplant { .. }) {
+                plan[i].kind = PlanKind::File {
+                    content: None,
+                    size,
+                    layout: FileLayout::FlatPlain,
+                };
+            }
             placements[i].blkaddr = file.start;
             let tail = size % bs;
             if tail > 0 && tail <= tail_room(body, bs) {
@@ -1661,7 +1867,15 @@ impl Pipeline {
             + Z_EROFS_LEGACY_MAP_HEADER_SIZE
             + entries.len() as u64 * Z_EROFS_LCLUSTER_INDEX_SIZE;
         placements[i].pcluster_addrs = file.addrs;
-        let max = self.compression.max_pcluster_bytes as u64;
+        // The largest pcluster the file may hold: as compressed here, or
+        // as transplanted, which can be larger.
+        let max = file
+            .pclusters
+            .iter()
+            .map(|(_, p)| p.pcluster_block_count as u64 * bs)
+            .chain(self.compression.map(|c| c.max_pcluster_bytes as u64))
+            .max()
+            .unwrap_or(bs);
         plan[i].kind = PlanKind::Compressed {
             src: Vec::new(),
             size,
@@ -1751,6 +1965,8 @@ fn write_legacy_lz4<'a, W: Write + Seek>(
 fn writes_data(n: &PlanNode, body: &InodeBody, bs: u64) -> bool {
     match &n.kind {
         PlanKind::File { size, layout, .. } => *layout == FileLayout::FlatPlain && *size > 0,
+        // Its blocks go through the pipeline, in turn with the segments.
+        PlanKind::Transplant { .. } => false,
         PlanKind::Symlink { target } => {
             target.is_empty() || target.len() as u64 > tail_room(body, bs)
         }
@@ -2688,6 +2904,17 @@ enum PlanKind<'a> {
         chunk_bits: u8,
         use_indexed_format: bool,
     },
+    /// A [`Node::transplanted_file`] whose blocks are not yet written. Once
+    /// they are it is `Compressed`, or a `File` when every pcluster of it
+    /// turned out to be a block of the file stored as it is.
+    Transplant {
+        size: u64,
+        blkszbits: u8,
+        pclusters: Vec<Pcluster>,
+        /// Taken when the blocks are read.
+        blocks: Option<Content<'a>>,
+        source_path: Option<Box<str>>,
+    },
     Compressed {
         /// Original (uncompressed) source bytes, for a
         /// [`Node::CompressedFile`]; released once `pclusters` are
@@ -2748,6 +2975,11 @@ struct ZtailInline {
     /// `h_idata_size` u16 (the spec slot in the header union).
     bytes: Vec<u8>,
 }
+
+/// Why no inode is encoded from a [`PlanKind::Transplant`]: the data pass
+/// reads the blocks of every one, and a file whose blocks are all written
+/// is described as `Compressed` or as a `File` there.
+const TRANSPLANT_SETTLED: &str = "a transplanted file is settled when its blocks are written";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileLayout {
@@ -3058,7 +3290,7 @@ fn flatten<'a>(
         Node::HardLink { .. } => return Err(Error::BadInode("the root is a hard link")),
         Node::StreamedFile {
             mode,
-            content,
+            mut content,
             meta,
             xattrs,
         } => {
@@ -3068,14 +3300,45 @@ fn flatten<'a>(
             plan[idx as usize].mode = mode;
             plan[idx as usize].meta = meta;
             plan[idx as usize].xattrs = xattrs;
-            plan[idx as usize].kind = PlanKind::File {
-                size: content.size(),
-                content: Some(content),
-                layout: FileLayout::FlatPlain,
+            let size = content.size();
+            plan[idx as usize].kind = if let Some(layout) = content.transplant.take() {
+                PlanKind::Transplant {
+                    size,
+                    blkszbits: layout.blkszbits,
+                    pclusters: layout.pclusters,
+                    source_path: layout.source_path,
+                    blocks: Some(content),
+                }
+            } else {
+                PlanKind::File {
+                    size,
+                    content: Some(content),
+                    layout: FileLayout::FlatPlain,
+                }
             };
         }
     }
     Ok(idx)
+}
+
+/// Recover a node's destination path for diagnostics without retaining a
+/// separate copy of every path in the tree.
+fn plan_path(plan: &[PlanNode<'_>], mut node: usize) -> String {
+    let mut names = Vec::new();
+    while node != 0 {
+        let parent = plan[node].parent_idx as usize;
+        let PlanKind::Dir { children } = &plan[parent].kind else {
+            unreachable!("the parent of a planned node is a directory");
+        };
+        let (name, _) = children
+            .iter()
+            .find(|(_, child)| *child == node as u64)
+            .expect("the planned directory names its child");
+        names.push(name.as_str());
+        node = parent;
+    }
+    names.reverse();
+    format!("/{}", names.join("/"))
 }
 
 /// Give every [`PendingLink`] its directory entry, naming the plan node
@@ -3171,7 +3434,7 @@ fn plan_body(
     // 0 here since it doesn't affect compact-vs-extended choice -- a
     // directory never exceeds 4 GiB in our writer).
     let size = match &n.kind {
-        PlanKind::File { size, .. } => *size,
+        PlanKind::File { size, .. } | PlanKind::Transplant { size, .. } => *size,
         PlanKind::Symlink { target } => target.len() as u64,
         PlanKind::Dir { .. } => 0,
         PlanKind::Device { .. } | PlanKind::Special => 0,
@@ -3635,7 +3898,7 @@ fn encode_inode(
 
     let size = match &n.kind {
         PlanKind::Dir { .. } => place.dir_size,
-        PlanKind::File { size, .. } => *size,
+        PlanKind::File { size, .. } | PlanKind::Transplant { size, .. } => *size,
         PlanKind::Symlink { target } => target.len() as u64,
         PlanKind::Device { .. } | PlanKind::Special => 0,
         PlanKind::Chunked {
@@ -3672,6 +3935,7 @@ fn inode_layout_and_flags(kind: &PlanKind, body: &InodeBody) -> (DataLayout, u16
             FileLayout::FlatPlain => (DataLayout::FlatPlain, 0),
             FileLayout::FlatInline => (DataLayout::FlatInline, 0),
         },
+        PlanKind::Transplant { .. } => unreachable!("{TRANSPLANT_SETTLED}"),
         // A directory or symlink whose last block is inline.
         PlanKind::Dir { .. } | PlanKind::Symlink { .. } if !body.inline_tail.is_empty() => {
             (DataLayout::FlatInline, 0)
@@ -3712,6 +3976,7 @@ fn inode_raw_u(n: &PlanNode, place: &Placement) -> u32 {
             // FLAT_INLINE: the whole blocks before the inline tail, if any.
             FileLayout::FlatPlain | FileLayout::FlatInline => place.blkaddr as u32,
         },
+        PlanKind::Transplant { .. } => unreachable!("{TRANSPLANT_SETTLED}"),
         PlanKind::Dir { .. } | PlanKind::Symlink { .. } => place.blkaddr as u32,
         PlanKind::Device { rdev } => *rdev,
         PlanKind::Special => 0,
@@ -3847,9 +4112,10 @@ fn encode_one_dir_block(entries: &[(String, u64, u8)], bs: u64) -> Result<Vec<u8
 
 fn file_type_byte(n: &PlanNode) -> u8 {
     match &n.kind {
-        PlanKind::File { .. } | PlanKind::Chunked { .. } | PlanKind::Compressed { .. } => {
-            ftype::REG_FILE
-        }
+        PlanKind::File { .. }
+        | PlanKind::Transplant { .. }
+        | PlanKind::Chunked { .. }
+        | PlanKind::Compressed { .. } => ftype::REG_FILE,
         PlanKind::Dir { .. } => ftype::DIR,
         PlanKind::Symlink { .. } => ftype::SYMLINK,
         // A device or special node's type comes from its mode, which

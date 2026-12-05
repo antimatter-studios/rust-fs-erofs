@@ -179,6 +179,26 @@ let bytes = mkfs::build_image_to(tree, 12, options, &mut sink)?;  // 12: 4 KiB b
 memory, and `build_image` / `build_image_with` are `build_image_to` writing
 into a `Vec`.
 
+A file that comes from another image, unchanged, need not be compressed
+again. `Transplant::of` describes the LZ4 pclusters an open image stores it
+in, and `Node::transplanted_file` writes them as they are, under an index of
+the new image's own. The builder decodes each compressed pcluster to
+validate it. It requires the same block size and an LZ4 configuration
+that allows the full match distance. Flat files stay flat. When
+`Transplant::of` returns `None` for layouts such as another codec,
+ztailpacking, fragments or deduplicated extents, use ordinary file content.
+
+```rust
+use fs_erofs::mkfs::Transplant;
+
+let source_path = "/bin/toybox";
+let inode = source.lookup_path(source_path)?;
+let node = match Transplant::of(&source, &inode)? {
+    Some(data) => Node::transplanted_file(inode.mode, data.with_source_path(source_path), meta, xattrs),
+    None => Node::StreamedFile { mode: inode.mode, content, meta, xattrs },
+};
+```
+
 ## Command-line tools
 
 One binary, `rust-fs-erofs`, dispatching on the name it is started under, the way busybox does. Each tool is a symlink to it, and `rust-fs-erofs <verb> ...` reaches the same tool under the one name nothing else on `PATH` can shadow.

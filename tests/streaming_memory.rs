@@ -111,6 +111,7 @@ fn a_build_holds_the_metadata_in_memory_and_never_the_file_data() {
     build_and_check(None, 1);
     build_and_check(Some(Compression::LZ4HC_12_32K), 1);
     build_and_check(Some(Compression::LZ4HC_12_32K), 4);
+    transplant_and_check();
 }
 
 /// What each segment in flight may hold: its 4 MiB of input, and its
@@ -171,5 +172,65 @@ fn build_and_check(compression: Option<Compression>, threads: usize) {
         let mut got = vec![0u8; size as usize];
         fs.read_file(&inode, 0, &mut got).unwrap();
         assert!(got == want, "{path} reads back other bytes");
+    }
+}
+
+/// The source is too large to buffer as either stored blocks or decoded data.
+fn transplant_and_check() {
+    const SIZE: u64 = 64 << 20;
+    let source_node = |content| {
+        directory(BTreeMap::from([(
+            "f".into(),
+            Node::StreamedFile {
+                mode: DEFAULT_FILE_MODE,
+                content,
+                meta: NodeMeta::default(),
+                xattrs: Vec::new(),
+            },
+        )]))
+    };
+    for compression in [None, Some(Compression::LZ4HC_12_32K)] {
+        let source = common::DiskImage::build_with(
+            source_node(Content::new(SIZE, || Ok(std::io::repeat(b'a').take(SIZE)))),
+            12,
+            BuildOptions {
+                compression,
+                threads: 1,
+                ..BuildOptions::default()
+            },
+        );
+        let fs = source.open();
+        let inode = fs.lookup_path("/f").unwrap();
+        let mut dest = tempfile::NamedTempFile::new().unwrap();
+        let before = LIVE.load(Ordering::SeqCst);
+        PEAK.store(before, Ordering::SeqCst);
+        let data = mkfs::Transplant::of(&fs, &inode).unwrap().unwrap();
+        assert_eq!(
+            data.pclusters().iter().any(|p| p.compressed),
+            compression.is_some()
+        );
+        let root = Node::Dir {
+            mode: DEFAULT_DIR_MODE,
+            entries: BTreeMap::from([(
+                "f".into(),
+                Node::transplanted_file(DEFAULT_FILE_MODE, data, NodeMeta::default(), Vec::new()),
+            )]),
+            meta: NodeMeta::default(),
+            xattrs: Vec::new(),
+        };
+        mkfs::build_image_to(root, 12, BuildOptions::default(), dest.as_file_mut()).unwrap();
+        let peak = PEAK.load(Ordering::SeqCst) - before;
+        assert!(
+            peak < 16 << 20,
+            "transplanting {SIZE} bytes peaked at {peak} bytes"
+        );
+        let fs = open_image_path(dest.path());
+        let inode = fs.lookup_path("/f").unwrap();
+        assert_eq!(inode.size, SIZE);
+        let mut bytes = [0; 128 << 10];
+        for offset in (0..SIZE).step_by(bytes.len()) {
+            fs.read_file(&inode, offset, &mut bytes).unwrap();
+            assert!(bytes.iter().all(|&b| b == b'a'), "wrong bytes at {offset}");
+        }
     }
 }

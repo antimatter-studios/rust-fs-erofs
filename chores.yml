@@ -639,7 +639,8 @@ tasks:
       # 49 with primitive_xattr_kernel.rs: xattrs against the kernel's lists.
       # 51 with primitive_scan_kernel.rs: inode scans against the kernel's walk.
       # 53 with layers_kernel.rs: the three layers against the kernel.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 53'
+      # 54 with transplant_kernel.rs: Linux reads all five transplant shapes.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 54'
 
   test:android:
     desc: 'A real Android EROFS image, read against the kernel and fsck.erofs — needs tests/fixtures/download-android-erofs.sh first'
