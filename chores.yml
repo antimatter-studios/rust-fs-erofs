@@ -337,6 +337,61 @@ lifecycle:
 
 
 tasks:
+  prove:
+    desc: Run the Linux CI tiers in order and report every result with its log
+    cmds:
+      - >-
+        bash scripts/prove.sh
+        --not-covered "*-gate: GitHub runner selection"
+        --not-covered "changes: GitHub event and diff classification"
+        --not-covered "below: GitHub stack cancellation"
+        --not-covered "ci-ok: GitHub job aggregation"
+        --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
+        --not-covered "cli-windows-x86_64: Windows x86_64 release build and installation"
+        --not-covered "cli-windows-arm64: Windows arm64 release build and installation"
+        test:unit test:unit-scripts check:package fixtures tools lint test:images test
+        test:scripts test:vm test:staged-cli check:cli-package check:semver test:stateless bench:lz4hc
+
+  test:unit-scripts:
+    desc: Run the script guards from the CI unit job before fixtures
+    cmds:
+      - bash tests/scripts/ci-verdict.sh
+      - bash tests/scripts/ci-heavy.sh
+      - bash tests/scripts/ci-cancel-below.sh
+      - bash tests/scripts/ci-reuse-queue-result.sh
+      - bash tests/scripts/test-term-stops-run.sh
+      - bash tests/scripts/test-staticlib-target-dir.sh
+      - bash tests/scripts/vm-setup-fetch-retry.sh
+
+  check:package:
+    desc: Check that the crate packages for release
+    cmds: ['cargo package --no-verify']
+
+  test:staged-cli:
+    desc: Build and test the command-line tools from this checkout
+    cmds:
+      - task: cli:install
+      - 'PATH="$(scripts/cli-install.sh --print-bin-dir):$PATH" "{{.CHORE_EXE}}" test:cli'
+
+  check:cli-package:
+    desc: Package the staged CLI and check the Linux release archive layout
+    cmds:
+      - |
+        set -eu
+        version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+        bin_dir="$(scripts/cli-install.sh --print-bin-dir)"
+        mkdir -p tmp/package
+        cd tmp/package
+        bash ../../../rust-fs-core/scripts/package-cli.sh "$version" "linux-$(uname -m)" "$bin_dir"
+
+  test:stateless:
+    desc: Test the stateless LZ4HC compatibility path
+    cmds: ['cargo test --locked --lib --no-default-features']
+
+  bench:lz4hc:
+    desc: Run the fixed-output LZ4HC benchmark and correctness checks
+    cmds: ['cargo bench --locked --features bench-reuse,bench-liblz4 --bench erofs_lz4hc']
+
   siblings:
     desc: Check out the sibling repos this crate builds and tests against, at their pinned refs
     # init + fetch-by-ref rather than clone: a ref here may be a bare
