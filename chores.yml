@@ -314,7 +314,12 @@ vars:
   # guest run gets a private disk-backed temporary directory.
   # v0.11.1: ci-setup-linux.sh leaves an already read-write /dev/kvm alone,
   # so a runner with no udev daemon passes setup.
-  LINUX_HARNESS_REF: v0.11.1
+  # latest: follow the harness's moving tag (owner policy, 2026-12-04), so
+  # no pull request pins a release. The install-virtiofsd refs in
+  # .github/workflows say @latest too. `chore siblings` and
+  # scripts/fixtures-key.sh resolve it to one commit: LINUX_HARNESS_SHA when
+  # set (CI sets it from the fixtures key step), else the tag's commit now.
+  LINUX_HARNESS_REF: latest
 
 # The harness's consumer tasks, as `chore vm:<task>`. OPTIONAL because the
 # harness is a sibling that `chore siblings` itself checks out: without
@@ -420,6 +425,12 @@ tasks:
           fs-linux-test-harness '{{.LINUX_HARNESS_URL}}' '{{.LINUX_HARNESS_REF}}' \
         | while IFS="$(printf '\t')" read -r name url ref; do
             dir="$siblings_root/$name"
+            # A moving tag is resolved to one commit, so the checks below
+            # compare commits and never a stale local copy of the tag.
+            if [ "$name" = fs-linux-test-harness ] && [ "$ref" = latest ]; then
+              ref="${LINUX_HARNESS_SHA:-$(git ls-remote "$url" refs/tags/latest | cut -f1)}"
+              [ -n "$ref" ] || { echo "siblings: cannot resolve $name latest" >&2; exit 1; }
+            fi
             # -e, not -d: a worktree's .git is a FILE naming its gitdir, and every
             # working copy here is a worktree, a pinned sibling included.
             if [ ! -e "$dir/.git" ]; then
