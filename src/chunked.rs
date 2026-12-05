@@ -265,6 +265,7 @@ pub(crate) mod tests {
     /// Returns (image bytes, sb, inode-nid).
     fn build_compact_chunkmap_image(blkaddrs: [u32; 2]) -> Vec<u8> {
         const BS: usize = 4096;
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
         let sb = synth_sb(12, 0, 1, 4);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
@@ -300,6 +301,7 @@ pub(crate) mod tests {
     #[test]
     fn lookup_indexed_chunkmap() {
         const BS: usize = 4096;
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
         let sb = synth_sb(12, 0, 1, 4);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
@@ -334,6 +336,7 @@ pub(crate) mod tests {
         // Indexed-form chunkmap with non-zero device_id on each chunk.
         // chunk 0 -> device 1 / blkaddr 9, chunk 1 -> device 2 / blkaddr 17.
         const BS: usize = 4096;
+        // A hand-made toy of 16 KiB modelling one structure: it stays in memory.
         let mut img = vec![0u8; BS * 4];
         let sb = synth_sb(12, 0, 1, 4);
         img[crate::superblock::EROFS_SUPER_OFFSET as usize
