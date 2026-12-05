@@ -81,7 +81,12 @@ jobs:
       - name: chore lint
         run: chore lint
       - name: chore test
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/report-test-rss
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4

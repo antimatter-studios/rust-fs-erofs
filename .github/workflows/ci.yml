@@ -317,6 +317,8 @@ jobs:
             exit 1
           fi
       - name: chore test:unit
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:unit
       # ci-ok's truth table, here in the first job so a pull request that
       # breaks the gate's own judgement is refused early.
@@ -347,6 +349,9 @@ jobs:
         # dependency did exactly that: main could not be packaged from #252
         # until #269, and every CI run was green.
         run: cargo package --no-verify
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -550,7 +555,12 @@ jobs:
       - name: chore lint
         run: chore lint
       - name: chore test
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -626,13 +636,20 @@ jobs:
       # so a cast through it can be real on one and a clippy error on the
       # other (#89): only a native run here lints and executes.
       - name: chore test:unit
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:unit
       # Everything that reads a fixture but needs no VM. The oracle and
       # kernel tiers cannot run here — GitHub's arm64 runners have no
       # /dev/kvm — and they are not architecture-specific: they read the
       # same bytes the x86_64 job's guest reads.
       - name: chore test:images
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:images
+      - name: Report peak test RSS
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/report-test-rss
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
       # kept with the tier logs. The floors count tests; these lists name
       # them, so two runs can be compared test by test with
@@ -979,7 +996,17 @@ jobs:
       - name: Test stateless HC compatibility path
         id: stateless
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: cargo test --locked --lib --no-default-features
+      - name: Report peak test RSS
+        if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
+        uses: ./.github/actions/report-test-rss
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
+        with:
+          name: test-rss-stateless
+          path: tmp/logs/test-rss.log
       - name: Run benchmark and correctness checks
         id: benchmark
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
