@@ -405,38 +405,30 @@ Issues + PRs welcome. Before opening:
 - New features should land with both unit tests and an oracle test against `erofs-utils` where applicable.
 - Maintain coverage ≥ 94% line.
 
-### What CI runs on a stack of pull requests
+### What CI runs on a pull request
 
-Pull requests land as one stack (AGENTS.md). In a trial the owner approved
-on 2026-11-20, only the **top** of the stack runs the full suite on its
-pull request; every layer below it runs the fast checks (fmt, clippy, the
-unit tier, the CLI, semver, the shell guards). The full suite is the
-harness-VM fixtures and everything that reads them (oracle and kernel tiers,
-aarch64), the LZ4HC benchmark, the Windows CLI legs and the guest smoke. The
-suite in the guest (`chore test:vm`) is not run in CI, because every test in
-it already runs there; its `guest smoke` job boots the guest and checks that
-the guest tooling answers (the oracle tools, a writable share, a loop device
-and a command's exit status), and a developer on a Mac runs the whole suite in
-the guest themselves. `scripts/ci-heavy.sh` decides:
+Every ready pull request runs the full suite on itself: the harness-VM
+fixtures and everything that reads them (oracle and kernel tiers, aarch64),
+the LZ4HC benchmark, the Windows CLI legs and the guest smoke. It used to
+run the fast checks (fmt, clippy, the unit tier, the CLI, semver, the shell
+guards) and leave the rest to the top of its stack, so a break was first
+seen on a layer that was not the one that caused it. The only skip left is a
+change to documentation alone, whose diff needs none of it.
 
-- the merge queue, a push to `main` and a manual run always run everything,
-  so nothing reaches `main` less tested than before;
-- a pull request with no open pull request based on its branch is the top,
-  and runs everything on its own push;
-- when a new top is based on another pull request's branch, it cancels that
-  layer's queued or running pull-request CI and re-runs only its fast checks
-  (`scripts/ci-cancel-below.sh`), so pull requests opened one at a time do
-  not each keep a full run going. Merge-queue and push runs are never
-  cancelled;
-- a pull request labelled `full-ci` runs everything.
+The suite in the guest (`chore test:vm`) is not run in CI, because every
+test in it already runs there; its `guest smoke` job boots the guest and
+checks that the guest tooling answers (the oracle tools, a writable share, a
+loop device and a command's exit status), and a developer on a Mac runs the
+whole suite in the guest themselves. A newer push to a pull request cancels
+the run still going on the older one, and the merge queue and a push to
+`main` run everything too.
 
-`ci-ok` passes a lower layer whose heavy jobs were skipped by design, or
-cancelled by the new top, and fails on any job that ran and failed, and on
-any other skip or cancellation.
+The `full-ci` label has no job of its own any more: it used to ask for the
+full suite on a layer that was not the top, and every layer runs it now.
 
-To find the layer that broke a stack whose top is red: label the middle
-layer `full-ci` and re-run its CI (`gh run rerun <run id>`, or push), then
-halve towards the failure.
+`ci-ok` fails on any job that ran and failed, on any cancellation, and on
+any skip except the documentation-only one and the jobs of a push to `main`
+whose tree the merge queue already passed.
 
 ## Crate map
 
