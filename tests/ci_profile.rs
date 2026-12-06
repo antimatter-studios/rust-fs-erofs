@@ -954,15 +954,13 @@ fn assert_unconditional(job: &Yaml, name: &str, workflow: &str) {
 /// As `assert_unconditional`, but the job may carry the condition the
 /// contract allows, needing `changes`: `needs.changes.outputs.code ==
 /// 'true'`, so it is skipped, with the jobs after it, for a change to
-/// documentation alone; joined, in the owner-approved trial of 2026-11-20,
-/// with `needs.changes.outputs.heavy == 'true'`, so a lower layer of a
-/// stack skips it and the top layer, a `full-ci` layer and the merge queue
-/// run it (scripts/ci-heavy.sh). Each may also be joined, or replaced,
-/// by `needs.changes.outputs.reuse != 'true'`, so a push to main whose
-/// tree a green merge queue run already tested skips it, and ci-ok names
-/// the run it reuses (scripts/ci-reuse-queue-result.sh). ci-ok accepts
-/// those skips only. A condition on the event or a profile is refused,
-/// as are any other condition and `continue-on-error`.
+/// documentation alone. It may be joined, or replaced, by
+/// `needs.changes.outputs.reuse != 'true'`, so a push to main whose tree a
+/// green merge queue run already tested skips it, and ci-ok names the run it
+/// reuses (scripts/ci-reuse-queue-result.sh). ci-ok accepts those skips
+/// only. A condition on the event or a profile is refused, as are any other
+/// condition and `continue-on-error`: every event a pull request runs, and its
+/// position in a stack is not a reason to run less.
 fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, workflow: &str) {
     let keys = keys_of(job);
     assert!(
@@ -971,10 +969,7 @@ fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, wor
     );
     if let Some(condition) = field(job, "if") {
         const REUSE: &str = "needs.changes.outputs.reuse != 'true'";
-        let skips = [
-            "needs.changes.outputs.code == 'true'",
-            "needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'",
-        ];
+        let skips = ["needs.changes.outputs.code == 'true'"];
         let allowed: Vec<String> = std::iter::once(REUSE.to_string())
             .chain(skips.iter().map(|c| c.to_string()))
             .chain(skips.iter().map(|c| format!("{c} && {REUSE}")))
@@ -984,7 +979,7 @@ fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, wor
                 .as_str()
                 .is_some_and(|c| allowed.iter().any(|a| a == c)),
             "{workflow} jobs.{name} may be skipped only for a change to documentation alone, \
-             or on a lower layer of a stack; it carries `if: {condition:?}`"
+             or on a push to main that reuses the merge queue's run; it carries `if: {condition:?}`"
         );
         assert!(
             needs_of(job).iter().any(|n| n == "changes"),

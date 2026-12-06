@@ -16,7 +16,7 @@ bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 command -v jq >/dev/null || { echo "ci-verdict: jq is required (apt-get install jq)"; exit 1; }
 
 # needs JSON: every job with one result, then the named jobs overridden.
-JOBS="changes-gate changes below-gate below unit-gate unit fixtures-gate fixtures test-gate test test-arm64-gate test-arm64 guest-smoke-gate guest-smoke cli-windows-x86_64-gate cli-windows-x86_64 cli-windows-arm64-gate cli-windows-arm64 checks-gate checks"
+JOBS="changes-gate changes unit-gate unit fixtures-gate fixtures test-gate test test-arm64-gate test-arm64 guest-smoke-gate guest-smoke cli-windows-x86_64-gate cli-windows-x86_64 cli-windows-arm64-gate cli-windows-arm64 checks-gate checks"
 needs() {
   local over="$1" res="$2" out="{" sep="" j r
   for j in $JOBS; do
@@ -26,15 +26,12 @@ needs() {
   done
   echo "$out}"
 }
-HEAVY_JOBS="$(sed -n 's/^  HEAVY_JOBS: *"\(.*\)"$/\1/p' .github/workflows/ci.yml)"
-[ -n "$HEAVY_JOBS" ] && ok || bad "ci.yml declares HEAVY_JOBS in its top-level env"
-verdict() { # want code over res [heavy] [heavy now]
-  local want="$1" code="$2" over="$3" res="$4" heavy="${5:-true}" now="${6:-true}" got
-  needs "$over" "$res" | CODE="$code" HEAVY="$heavy" HEAVY_NOW="$now" HEAVY_JOBS="$HEAVY_JOBS" \
-    bash scripts/ci-verdict.sh >/dev/null 2>&1
+verdict() { # want code over res
+  local want="$1" code="$2" over="$3" res="$4" got
+  needs "$over" "$res" | CODE="$code" bash scripts/ci-verdict.sh >/dev/null 2>&1
   got=$?
   if { [ "$want" = green ] && [ $got -eq 0 ]; } || { [ "$want" = red ] && [ $got -ne 0 ]; }; then ok
-  else bad "code=$code heavy=$heavy now=$now [$over]=$res: wanted $want, exit $got"; fi
+  else bad "code=$code [$over]=$res: wanted $want, exit $got"; fi
 }
 
 verdict green true "" success
@@ -46,40 +43,7 @@ for j in $JOBS; do
 done
 verdict green false "fixtures test test-arm64 guest-smoke" skipped   # documentation only
 
-# THE TOP OF A STACK RUNS EVERYTHING, A LOWER LAYER THE FAST CHECKS
-# (owner-approved trial, 2026-11-20). With HEAVY=false the heavy jobs'
-# skips are accepted -- all of them, or any of them -- and nothing else is.
-verdict green true "$HEAVY_JOBS" skipped false false  # a lower layer: heavy jobs skipped by design
-verdict red   true "$HEAVY_JOBS" skipped true true    # the top skipping them is a failure
-for j in $JOBS; do
-  verdict red true "$j" failure false false           # a job that ran and failed still fails
-  verdict red true "$j" failure true false
-  verdict red true "$j" cancelled false true          # cancelled, and still the top: a failure
-  verdict red true "$j" cancelled true true
-  case " $HEAVY_JOBS " in
-    *" $j "*) verdict green true "$j" skipped false false
-              verdict green true "$j" cancelled true false ;;   # cancelled by the new top: by design
-    *) verdict red true "$j" skipped false false        # a fast job's skip is never by design
-       verdict red true "$j" cancelled true false ;;     # nor its cancellation
-  esac
-done
-# THE RUN A NEW TOP CANCELLED: it started as the top (HEAVY=true), its heavy
-# jobs were cancelled, and asked again it is a lower layer (HEAVY_NOW=false).
-# Its fast jobs succeeded, so the gate is green; had one been cancelled
-# too, it stays red until ci-cancel-below.sh's re-run brings it back.
-verdict green true "$HEAVY_JOBS" cancelled true false
-verdict red   true "unit $HEAVY_JOBS" cancelled true false
-for j in $HEAVY_JOBS; do
-  case " $JOBS " in *" $j "*) ok ;; *) bad "HEAVY_JOBS names $j, which ci-ok does not need" ;; esac
-done
-needs "" success | CODE=true HEAVY=maybe HEAVY_JOBS="$HEAVY_JOBS" bash scripts/ci-verdict.sh >/dev/null 2>&1 \
-  && bad "HEAVY other than true or false is refused" || ok
-needs "" success | CODE=true HEAVY=true HEAVY_NOW=maybe HEAVY_JOBS="$HEAVY_JOBS" bash scripts/ci-verdict.sh >/dev/null 2>&1 \
-  && bad "HEAVY_NOW other than true or false is refused" || ok
-needs "fixtures" skipped | CODE=true HEAVY=false HEAVY_JOBS="" bash scripts/ci-verdict.sh >/dev/null 2>&1 \
-  && bad "HEAVY=false with no HEAVY_JOBS is refused" || ok
 verdict red   ""    "" success                                                  # no CODE, no verdict
-needs "" success | CODE=true bash scripts/ci-verdict.sh >/dev/null 2>&1 && bad "no HEAVY, no verdict" || ok
 verdict red   bogus "" success
 echo '{}' | CODE=true bash scripts/ci-verdict.sh extra >/dev/null 2>&1 && bad "an argument is refused" || ok
 
@@ -89,7 +53,7 @@ echo '{}' | CODE=true bash scripts/ci-verdict.sh extra >/dev/null 2>&1 && bad "a
 R=https://github.com/o/r/actions/runs/42
 reuse() { # want over res [reuse run]
   local want="$1" over="$2" res="$3" run="${4-$R}" got
-  needs "$over" "$res" | CODE=true HEAVY=true HEAVY_JOBS="$HEAVY_JOBS" REUSE_RUN="$run" \
+  needs "$over" "$res" | CODE=true REUSE_RUN="$run" \
     bash scripts/ci-verdict.sh >/dev/null 2>&1
   got=$?
   if { [ "$want" = green ] && [ $got -eq 0 ]; } || { [ "$want" = red ] && [ $got -ne 0 ]; }; then ok
@@ -106,13 +70,13 @@ for j in $JOBS; do
 done
 reuse red "$SKIPPED_ON_REUSE" skipped "not-a-url"
 reuse red "$SKIPPED_ON_REUSE" skipped ""          # no reuse: the skips are failures again
-out="$(needs "$SKIPPED_ON_REUSE" skipped | CODE=true HEAVY=true HEAVY_JOBS="$HEAVY_JOBS" REUSE_RUN="$R" \
+out="$(needs "$SKIPPED_ON_REUSE" skipped | CODE=true REUSE_RUN="$R" \
   bash scripts/ci-verdict.sh 2>&1)"
 case "$out" in *"reusing $R"*) ok ;; *) bad "the verdict names the run it reuses" ;; esac
 
 # The workflow: ci-ok judges with the script, the unit job runs this test,
-# and no job is gated on the event itself: which legs a pull request runs is
-# decided by scripts/ci-heavy.sh alone, and the merge queue runs them all.
+# and no job is gated on the event itself: every event runs every leg, and
+# only a change to documentation alone skips the jobs that boot the VM.
 wf=.github/workflows/ci.yml
 grep -q 'bash scripts/ci-verdict.sh' "$wf" && ok || bad "ci-ok judges with ci-verdict.sh"
 grep -q 'bash tests/scripts/ci-verdict.sh' "$wf" && ok || bad "the unit job runs this test"
@@ -147,7 +111,7 @@ gate_case counted "        if: $READY_PR"                                   # on
 gate_case counted "    if: github.event_name == 'pull_request'"
 gate_case counted "    if: github.event_name != 'pull_request'"
 gate_case counted "    if: github.event_name == 'merge_group' && always()"
-gate_case counted "    if: ($READY_PR) && needs.changes.outputs.heavy == 'true'"
+gate_case counted "    if: ($READY_PR) && needs.changes.outputs.reuse != 'true'"
 gate_case counted "    if: $READY_PR && always()"                          # unparenthesised: || binds looser
 gate_case counted "    if: (github.event_name != 'pull_request') && always()"
 gate_case counted "    if: inputs.profile == 'quick'"

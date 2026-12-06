@@ -349,7 +349,6 @@ tasks:
         bash scripts/prove.sh
         --not-covered "*-gate: GitHub runner selection"
         --not-covered "changes: GitHub event and diff classification"
-        --not-covered "below: GitHub stack cancellation"
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
         --not-covered "cli-windows-x86_64: Windows x86_64 release build and installation"
@@ -361,8 +360,6 @@ tasks:
     desc: Run the script guards from the CI unit job before fixtures
     cmds:
       - bash tests/scripts/ci-verdict.sh
-      - bash tests/scripts/ci-heavy.sh
-      - bash tests/scripts/ci-cancel-below.sh
       - bash tests/scripts/ci-reuse-queue-result.sh
       - bash tests/scripts/test-term-stops-run.sh
       - bash tests/scripts/test-staticlib-target-dir.sh

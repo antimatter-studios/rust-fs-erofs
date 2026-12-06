@@ -127,21 +127,13 @@ env:
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
   FLTH_SHARED_MEMORY: 2G
   # Declare conditional jobs to core's static ci-gate contract. This permits
-  # their scheduling condition only -- fixtures is skipped for a change to
-  # documentation alone, the heavy jobs below on a lower layer of a stack,
-  # and every job but changes on a push to main that reuses the merge queue's
-  # green run of the same tree (scripts/ci-reuse-queue-result.sh) -- and ci-ok
-  # still needs every job and rejects failures, cancellations and any other
-  # skip (scripts/ci-verdict.sh).
-  CI_GATE_NON_GATING: "fixtures guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks below-gate below"
-  # FULL SUITE ON THE TOP OF A STACK, FAST CHECKS BELOW (owner-approved
-  # trial, 2026-11-20). The jobs that run only when the changes job says
-  # `heavy` (scripts/ci-heavy.sh): the merge queue, a push to main, a manual
-  # run, the top layer of a stack, and a layer labelled `full-ci`. test and
-  # test-arm64 carry no condition of their own: they need
-  # fixtures and are skipped with it. ci-ok accepts the skip of these jobs,
-  # and no others, when heavy is false.
-  HEAVY_JOBS: "fixtures test test-arm64 guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate test-gate test-arm64-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate"
+  # their scheduling condition only -- a change to documentation alone skips
+  # the jobs that boot the VM or read its fixtures, and every job but changes
+  # on a push to main that reuses the merge queue's green run of the same
+  # tree (scripts/ci-reuse-queue-result.sh) -- and ci-ok still needs every
+  # job and rejects failures, cancellations and any other skip
+  # (scripts/ci-verdict.sh).
+  CI_GATE_NON_GATING: "fixtures guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks"
 
 jobs:
   changes-gate:
@@ -175,8 +167,6 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.c.outputs.code }}
-      heavy: ${{ steps.h.outputs.heavy }}
-      top: ${{ steps.h.outputs.top }}
       reuse: ${{ steps.r.outputs.reuse }}
       reuse_run: ${{ steps.r.outputs.reuse_run }}
     steps:
@@ -231,17 +221,6 @@ jobs:
               bash scripts/features-keep-rows.sh
             fi
           fi
-      - name: Full suite, or fast checks? (the top of a stack runs everything)
-        id: h
-        env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci-heavy.sh >> "$GITHUB_OUTPUT"
       # A PUSH TO MAIN REUSES THE MERGE QUEUE'S GREEN RUN OF THE SAME TREE.
       # The queue ran every leg on exactly this tree; running them again on
       # main proved nothing new. Only an identical tree (`HEAD^{tree}`, which
@@ -277,9 +256,8 @@ jobs:
 
   unit:
     name: unit (no tools, no VM)
-    # Needs changes only so that re-running changes re-runs it too: that is
-    # how scripts/ci-cancel-below.sh brings a layer's fast checks back after
-    # cancelling its full run. It runs whatever changes says.
+    # Needs changes only so that re-running changes re-runs it too, and it
+    # runs whatever changes says.
     needs: [changes, unit-gate]
     if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.unit-gate.outputs.runner }}
@@ -332,9 +310,7 @@ jobs:
           set -euo pipefail
           command -v jq >/dev/null || bash scripts/ci-ensure-packages.sh jq
           bash tests/scripts/ci-verdict.sh
-          bash tests/scripts/ci-heavy.sh
           bash tests/scripts/ci-reuse-queue-result.sh
-          bash tests/scripts/ci-cancel-below.sh
       - name: A signal to scripts/test.sh alone stops the run
         # Here because the shell tier runs after every test tier, and some of
         # its guards need fixtures. This one needs neither,
@@ -385,7 +361,7 @@ jobs:
 
   fixtures-gate:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -398,7 +374,7 @@ jobs:
   fixtures:
     name: fixtures (harness VM, x86_64 KVM)
     needs: [changes, fixtures-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
@@ -685,7 +661,7 @@ jobs:
 
   guest-smoke-gate:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -703,7 +679,7 @@ jobs:
   guest-smoke:
     name: guest smoke (the guest boots and the guest tooling answers)
     needs: [changes, guest-smoke-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -755,7 +731,7 @@ jobs:
   # meets the symlink it is meant to leave out.
   cli-windows-x86_64-gate:
     needs: [changes]
-    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -768,7 +744,7 @@ jobs:
   cli-windows-x86_64:
     name: cli (Windows windows-x86_64, the release zip's tools on PATH)
     needs: [changes, cli-windows-x86_64-gate]
-    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -858,7 +834,7 @@ jobs:
 
   cli-windows-arm64-gate:
     needs: [changes]
-    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -871,7 +847,7 @@ jobs:
   cli-windows-arm64:
     name: cli (Windows windows-arm64, the release zip's tools on PATH)
     needs: [changes, cli-windows-arm64-gate]
-    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -975,8 +951,7 @@ jobs:
   # and only where this run's plan leaves it out.
   checks:
     name: checks (cli, semver, benchmark)
-    # Needs changes so that re-running changes re-runs it
-    # (scripts/ci-cancel-below.sh).
+    # Needs changes so that re-running changes re-runs it.
     needs: [changes, checks-gate]
     if: needs.changes.outputs.reuse != 'true'
     runs-on: ${{ needs.checks-gate.outputs.runner }}
@@ -1060,7 +1035,7 @@ jobs:
       # --- EROFS fixed-output LZ4HC performance
       - name: Test stateless HC compatibility path
         id: stateless
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' }}
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: cargo test --locked --lib --no-default-features
@@ -1074,7 +1049,7 @@ jobs:
           path: tmp/logs/test-rss.log
       - name: Run benchmark and correctness checks
         id: benchmark
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && needs.changes.outputs.code == 'true' }}
         run: |
           set -o pipefail
           cargo bench --locked --features bench-reuse,bench-liblz4 --bench erofs_lz4hc 2>&1 | tee lz4hc-benchmark.txt
@@ -1089,56 +1064,11 @@ jobs:
         env:
           OUTCOMES: cli=${{ steps.tier.outcome }} tarball=${{ steps.tarball.outcome }} semver=${{ steps.semver.outcome }}
           BENCHMARK: stateless=${{ steps.stateless.outcome }} benchmark=${{ steps.benchmark.outcome }}
-          WANTED: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' }}
+          WANTED: ${{ needs.changes.outputs.code == 'true' }}
         run: bash scripts/ci-checks-verdict.sh
 
-  below-gate:
-    needs: changes
-    if: needs.changes.outputs.reuse != 'true'
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
-    steps:
-      - id: pick
-        if: ${{ !github.event.pull_request.head.repo.fork }}
-        run: runner-gate pick linux-x64
-
-  # A NEW TOP STOPS THE FULL RUN BELOW IT (owner-approved trial,
-  # 2026-11-20). A pull request that is the top of its stack and is based on
-  # another pull request's branch cancels that pull request's queued or
-  # running CI and re-runs only its fast checks (scripts/ci-cancel-below.sh).
-  # Its own job, so the wait for the cancel never delays this run's legs;
-  # it never fails.
-  below:
-    name: stack (stop the full run of the layer below)
-    needs: [changes, below-gate]
-    if: needs.changes.outputs.reuse != 'true'
-    runs-on: ${{ needs.below-gate.outputs.runner }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: write
-    steps:
-      # A job holding a write token runs only code fixed by commit, and
-      # leaves no token on disk (tests/scripts/test-write-jobs-pinned.sh).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - name: Cancel the layer below's full run, re-run its fast checks
-        env:
-          EVENT: ${{ github.event_name }}
-          TOP: ${{ needs.changes.outputs.top }}
-          BASE_REF: ${{ github.base_ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REPO: ${{ github.repository }}
-          WORKFLOW: ci.yml
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-cancel-below.sh
-
   ci-ok-gate:
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
@@ -1152,38 +1082,19 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
-    # Asking ci-heavy.sh again, below.
     permissions:
       contents: read
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
-      - name: Is this still the top of its stack?
-        id: now
-        env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci-heavy.sh >> "$GITHUB_OUTPUT"
       - name: Every job ran and succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
           # false only for a change to documentation alone: then a skipped
           # job is not a failed one (scripts/ci-verdict.sh).
           CODE: ${{ needs.changes.outputs.code }}
-          # false only on a lower layer of a stack: then a skipped job named
-          # in HEAVY_JOBS is not a failed one, and no other skip is accepted.
-          HEAVY: ${{ needs.changes.outputs.heavy }}
-          # The same question asked now: false when a pull request pushed on
-          # top has cancelled this run's heavy jobs, which are then accepted
-          # as cancelled by design (scripts/ci-cancel-below.sh).
-          HEAVY_NOW: ${{ steps.now.outputs.heavy }}
           # A push to main whose tree the merge queue already passed: the run
           # reused, and every job but changes and the gates' own is skipped
           # by design (scripts/ci-reuse-queue-result.sh).
