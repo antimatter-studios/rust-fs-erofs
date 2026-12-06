@@ -355,7 +355,7 @@ tasks:
         --not-covered "cli-windows-x86_64: Windows x86_64 release build and installation"
         --not-covered "cli-windows-arm64: Windows arm64 release build and installation"
         test:unit test:unit-scripts check:package fixtures tools lint test:images test
-        test:scripts test:vm test:staged-cli check:cli-package check:semver test:stateless bench:lz4hc
+        test:scripts test:vm guest-smoke test:staged-cli check:cli-package check:semver test:stateless bench:lz4hc
 
   test:unit-scripts:
     desc: Run the script guards from the CI unit job before fixtures
@@ -675,6 +675,11 @@ tasks:
 
   test:vm:
     desc: 'The whole suite, compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
+    # LOCAL, AND NOT A CI JOB. Every test it runs already runs in CI's own
+    # jobs, so a CI run of it repeated them; a developer on a Mac runs it
+    # themselves. CI's `guest smoke` job (scripts/guest-smoke.sh) is the
+    # thin check that the guest boots and this path's tooling answers, and
+    # it is not this task.
     # scripts/guest-suite.sh, through the harness's [test] guest_command.
     # The toolchain and the build directory live on the VM's own disk, so
     # the first run pays a full build and later runs are incremental.
@@ -729,6 +734,20 @@ tasks:
         # #240 adds one declared export policy test.
         # #233 adds one declared damaged-tree export test.
         bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 531
+
+  guest-smoke:
+    desc: 'The guest boots, and its tooling answers (the path the oracle and kernel tiers run in)'
+    # NOT THE SUITE, AND THE ONLY THING CI RUNS IN THE GUEST. Every test
+    # `chore test:vm` would run already runs in CI's own jobs, so a
+    # second in-guest run repeated them; this is the thin check that the
+    # in-guest path itself still works, and CI's `guest smoke` job runs it.
+    # scripts/guest-smoke.sh boots the guest with the harness, checks the
+    # erofs-utils oracles, a writable share, a loop device and a command's
+    # exit status, and fails naming the check that stopped answering.
+    timeout: 30m
+    on_timeout:
+      - cmd: '../fs-linux-test-harness/scripts/vm.sh down || ../fs-linux-test-harness/scripts/vm.sh destroy'
+    cmds: ['scripts/guest-smoke.sh']
 
   test:
     desc: 'Everything, exactly as CI runs it — natively on Linux, inside the VM anywhere else'

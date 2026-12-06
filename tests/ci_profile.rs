@@ -1166,6 +1166,55 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         );
     }
 
+    // jobs.guest-smoke — the harness guest boots, and this repository's
+    // guest tooling answers, in ONE job. The whole suite built and run
+    // INSIDE the guest is NOT in CI: `chore test:vm` runs every test the
+    // jobs above run, so it repeated them, and a macOS developer runs it
+    // themselves. What CI keeps is the thin check that the in-guest path
+    // itself still works.
+    let smoke = job(&document, "guest-smoke", &path);
+    assert_unconditional_or_skipped_for_documentation(smoke, "guest-smoke", "ci.yml");
+    assert_eq!(
+        picked_class(&document, "guest-smoke", &path),
+        "linux-x64-kvm",
+        "jobs.guest-smoke must run on an x86_64 Linux runner with KVM, through \
+         guest-smoke-gate: the guest is the only place the oracle and kernel tools exist"
+    );
+    assert!(
+        needs_of(smoke).iter().any(|n| n == "guest-smoke-gate"),
+        "jobs.guest-smoke must take its runner from guest-smoke-gate"
+    );
+    let smoke_steps = steps_of(smoke, "guest-smoke");
+    assert!(
+        runs_chore(smoke_steps, "guest-smoke"),
+        "jobs.guest-smoke must run `chore guest-smoke`, which boots the guest and fails \
+         naming the check that stopped answering"
+    );
+    assert!(
+        !smoke_steps
+            .iter()
+            .any(|step| chore_invocations(run_of(step))
+                .iter()
+                .any(|task| task == "test:vm")),
+        "jobs.guest-smoke must not run `chore test:vm`: the suite in the guest runs \
+         every test the jobs above run"
+    );
+    assert!(
+        smoke_steps
+            .iter()
+            .any(|step| run_of(step).contains("ci-setup-linux.sh")),
+        "jobs.guest-smoke must set the VM host up with the harness's ci-setup-linux.sh"
+    );
+    assert!(
+        smoke_steps.iter().any(|step| is_artifact_step(
+            step,
+            "upload-artifact",
+            "tier-logs-guest-smoke"
+        )),
+        "jobs.guest-smoke must keep its tier log as an artifact, or the detail dies \
+         with the runner"
+    );
+
     // The whole suite built and run INSIDE the guest (`chore test:vm`) is
     // not a CI job: every test in it already runs in the jobs above, and
     // no workflow runs it a second time.
