@@ -32,9 +32,15 @@ name: CI
 #                tiers that need none — lint, the unit tier, and the
 #                fixture-reading tests. Before the fixtures existed, that
 #                meant aarch64 read no mkfs.erofs image at all.
-#   (removed)    `chore test:vm`, the whole suite COMPILED AND RUN INSIDE
-#                the guest, is how a macOS host runs a Linux suite. CI does
-#                not run it: it runs no test the jobs above do not.
+#   guest-smoke  the harness guest boots and this repository's guest
+#                tooling answers: the erofs-utils oracles are installed, the
+#                share is writable, a loop device can be allocated and a
+#                command's exit status comes back. The whole suite is NOT
+#                compiled and run in the guest (`chore test:vm`): every test
+#                it runs already runs in the jobs above, so a second in-guest
+#                run repeated them. A developer on a Mac runs it themselves,
+#                and this one job is what notices the in-guest path itself
+#                rotting.
 #   cli          `chore cli:install` then `chore test:cli`: the command-line
 #                tools built in release mode, staged under every name first
 #                on PATH, and tested AS INSTALLED -- `rust-fs-erofs doctor`
@@ -127,7 +133,7 @@ env:
   # green run of the same tree (scripts/ci-reuse-queue-result.sh) -- and ci-ok
   # still needs every job and rejects failures, cancellations and any other
   # skip (scripts/ci-verdict.sh).
-  CI_GATE_NON_GATING: "fixtures cli-windows-x86_64 cli-windows-arm64 fixtures-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks below-gate below"
+  CI_GATE_NON_GATING: "fixtures guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks below-gate below"
   # FULL SUITE ON THE TOP OF A STACK, FAST CHECKS BELOW (owner-approved
   # trial, 2026-11-20). The jobs that run only when the changes job says
   # `heavy` (scripts/ci-heavy.sh): the merge queue, a push to main, a manual
@@ -135,7 +141,7 @@ env:
   # test-arm64 carry no condition of their own: they need
   # fixtures and are skipped with it. ci-ok accepts the skip of these jobs,
   # and no others, when heavy is false.
-  HEAVY_JOBS: "fixtures test test-arm64 cli-windows-x86_64 cli-windows-arm64 fixtures-gate test-gate test-arm64-gate cli-windows-x86_64-gate cli-windows-arm64-gate"
+  HEAVY_JOBS: "fixtures test test-arm64 guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate test-gate test-arm64-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate"
 
 jobs:
   changes-gate:
@@ -677,6 +683,60 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+  guest-smoke-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
+    steps:
+      - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        run: runner-gate pick linux-x64-kvm
+
+  # THE IN-GUEST PATH, AND ONLY THAT. The guest boots and the tooling the
+  # oracle and kernel tiers run inside it answers: erofs-utils, a writable
+  # share, a loop device and a command's exit status. The whole suite is NOT
+  # run here: every test it would run already runs in the jobs above, and a
+  # developer on a Mac runs it themselves (`chore test:vm`).
+  guest-smoke:
+    name: guest smoke (the guest boots and the guest tooling answers)
+    needs: [changes, guest-smoke-gate]
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.reuse != 'true'
+    runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install chore
+        run: scripts/ci-install-chore.sh
+      - name: chore siblings
+        run: chore siblings
+      - name: Upstream virtiofsd 1.14.0
+        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
+        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
+        # match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - name: Cache the Vagrant box
+        uses: actions/cache@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: The guest boots, and its tooling answers
+        run: chore guest-smoke
+      - name: Keep the tier logs
+        # The smoke writes its detail to tmp/logs/guest-smoke.log and prints
+        # a verdict, like every other tier.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-guest-smoke
+          path: tmp/logs/*.log
+          if-no-files-found: error
+
   # The tools as a Windows user gets them (#185): built natively for
   # x86_64-pc-windows-msvc on windows-latest and for aarch64-pc-windows-msvc
   # on windows-11-arm, each packaged by rust-fs-core's package-cli into the
@@ -1078,7 +1138,7 @@ jobs:
         run: bash scripts/ci-cancel-below.sh
 
   ci-ok-gate:
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
+    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
@@ -1092,7 +1152,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
+    needs: [changes-gate, changes, below-gate, below, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     # Asking ci-heavy.sh again, below.
     permissions:

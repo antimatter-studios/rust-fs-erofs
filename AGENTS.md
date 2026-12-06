@@ -327,12 +327,13 @@ chore staticlib     # what the app links
 
 `chore prove` runs every Linux CI task in order, keeps going after a failure, and ends with a verdict naming each task and its log. The runner is `scripts/prove.sh`, ported from rust-fs-core #524 because no pinned core ref ships it, and `tests/scripts/test-prove-covers-ci.sh` fails when a Linux CI command has no task in it.
 
-CI runs `test` and `validate-mkfs-bin`, aggregated by `ci-ok`.
+CI runs `unit`, `fixtures`, `test`, `test (aarch64)`, `checks`, the two
+Windows CLI legs and `guest smoke`, aggregated by `ci-ok`.
 
 ## The oracle is erofs-utils
 
 `mkfs.erofs` builds the images, `fsck.erofs` (strict) and `dump.erofs` grade
-them. `validate-mkfs-bin` is the job that matters: an image this crate accepts
+them. The `test` job is the one that matters: an image this crate accepts
 must be one `fsck.erofs` accepts, and an image `mkfs.erofs` produced must be one
 this crate reads identically.
 

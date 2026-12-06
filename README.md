@@ -272,7 +272,7 @@ chore test:unit         # no tool, no fixture, no VM (debug: overflow checks on)
 chore test:images       # the mkfs.erofs-made fixtures, read with no VM
 chore test:oracle       # mkfs.erofs / fsck.erofs / dump.erofs, in the guest
 chore test:kernel       # the real EROFS driver mounts our images, in the guest
-chore test:vm           # the whole suite compiled and run inside the guest
+chore test:vm           # the whole suite compiled and run inside the guest (not in CI)
 chore test:scripts      # the shell guards
 chore lint              # fmt, clippy with warnings denied, the CI gate
 
@@ -412,9 +412,12 @@ on 2026-11-20, only the **top** of the stack runs the full suite on its
 pull request; every layer below it runs the fast checks (fmt, clippy, the
 unit tier, the CLI, semver, the shell guards). The full suite is the
 harness-VM fixtures and everything that reads them (oracle and kernel tiers,
-aarch64), the LZ4HC benchmark and the Windows CLI
-legs. The suite in the guest (`chore test:vm`) is not run in
-CI, because every test in it already runs there. `scripts/ci-heavy.sh` decides:
+aarch64), the LZ4HC benchmark, the Windows CLI legs and the guest smoke. The
+suite in the guest (`chore test:vm`) is not run in CI, because every test in
+it already runs there; its `guest smoke` job boots the guest and checks that
+the guest tooling answers (the oracle tools, a writable share, a loop device
+and a command's exit status), and a developer on a Mac runs the whole suite in
+the guest themselves. `scripts/ci-heavy.sh` decides:
 
 - the merge queue, a push to `main` and a manual run always run everything,
   so nothing reaches `main` less tested than before;
