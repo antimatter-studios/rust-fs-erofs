@@ -85,7 +85,9 @@ assert by["Fixtures built before"]["with"]["key"] == key
 assert "restore-keys" not in by["Fixtures built before"]["with"], "only the exact key may be used again"
 assert by["Keep them for the other attempts and branches"]["with"]["key"] == key
 build = [s for s in ci if s.get("name") in ("Install chore", "chore siblings", "chore fixtures", "Pack the fixtures")]
-assert len(build) == 4 and all(s["if"] == "steps.whole.outputs.good != 'true'" for s in build)
+guard = "steps.whole.outputs.good != 'true'"
+assert len(build) == 4 and all(s["if"].startswith(guard) for s in build)
+assert all(s["if"] == guard for s in build if s.get("name") != "Install chore"), "only the install takes the action's Windows guard"
 assert "fixtures-pack.sh unpack" in by["They are whole"]["run"]
 doc = yaml.safe_load(open(f"{root}/.github/workflows/fixtures-main.yml"))
 on = doc.get("on", doc.get(True))

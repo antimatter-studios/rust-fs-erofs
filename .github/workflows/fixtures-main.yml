@@ -98,7 +98,7 @@ jobs:
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
-        if: steps.whole.outputs.good != 'true'
+        if: steps.whole.outputs.good != 'true' && runner.os != 'Windows'
       - name: chore siblings
         if: steps.whole.outputs.good != 'true'
         run: chore siblings
