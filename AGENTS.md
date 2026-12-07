@@ -330,6 +330,16 @@ chore staticlib     # what the app links
 CI runs `unit`, `fixtures`, `test`, `test (aarch64)`, `checks`, the two
 Windows CLI legs and `guest smoke`, aggregated by `ci-ok`.
 
+**The release pass runs the rest, not the whole suite.** `chore test` runs every
+tier once, and `test:native`'s last test pass selects `scripts/test-targets.sh
+rest` with `TEST_REST_AFTER_TIERS=1`: the unit, oracle and kernel tiers have
+already run in that invocation, so the pass is the fixture readers — the `images`
+tier's own selection — and no suite runs twice. Unset, `rest` is the unit
+selection in test-opt and the fixture readers, which is what a caller with no
+earlier tiers in its run wants. `tests/ci_profile.rs` fails if the pass is not
+exactly the `images` tier, if it runs a suite a tier before it ran, or if the
+tiers and the pass together leave a suite out.
+
 ## The oracle is erofs-utils
 
 `mkfs.erofs` builds the images, `fsck.erofs` (strict) and `dump.erofs` grade

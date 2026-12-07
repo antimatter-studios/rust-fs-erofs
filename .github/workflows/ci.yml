@@ -565,9 +565,11 @@ jobs:
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
       # failed matter most. A missing or incomplete log fails the step.
-      # Not `suite`: it runs with `--quiet`, which prints a dot per test and
-      # no names (#244). Every test it runs is also run by name by one of the
-      # four tiers listed here, in the same or the debug profile.
+      # Not `suite`: there is no such tier any more. The release pass of
+      # `chore test` runs the `images` tier's selection and writes
+      # images.log, so the fixture readers are named here too; every test
+      # this job runs is named by one of the four tiers listed below, in the
+      # same or the debug profile.
       # The sizes it prints last are what the build and the fixtures hold on
       # this runner's disk at the end of the job.
       - name: List every test's outcome

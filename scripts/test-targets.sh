@@ -14,10 +14,13 @@
 #           what the in-guest suite runs. NOT `cargo test` with no
 #           arguments, which would also pick up `android` and fail on a
 #           fixture that machine cannot have
-#   rest    the unit selection in the test-opt profile: `chore test:native`
-#           runs the images, oracle and kernel tiers in that profile first,
-#           so the release pass runs only what they did not, and running
-#           them a second time would prove nothing new
+#   rest    what the tiers before it did not run. With
+#           TEST_REST_AFTER_TIERS unset that is the unit suites in the
+#           test-opt profile and the fixture readers -- what a caller with
+#           no earlier tiers in its own run wants. Set, it is the fixture
+#           readers alone: `chore test:native` runs the unit, oracle and
+#           kernel tiers before its release pass, so everything else has
+#           already run in that invocation
 #   android the real Android EROFS image suite, whose fixture is Google's
 #           to distribute and so is downloaded, never committed. ITS OWN
 #           TIER AND IN NO OTHER: `chore test` does not run it; the
@@ -61,8 +64,17 @@ esac
 cargo_args=(--test integration)
 filters=()
 case "$tier" in
-    unit|rest) cargo_args+=(--lib --bins); filters+=(--skip needs_host::) ;;
+    unit) cargo_args+=(--lib --bins); filters+=(--skip needs_host::) ;;
     all) cargo_args+=(--lib --bins) ;;
+    # --lib AND --bins ARE THE UNIT TIER'S (#403, #723). The release pass
+    # runs after that tier, so with TEST_REST_AFTER_TIERS=1 it names test
+    # modules only and the library and binary tests are left to `unit`.
+    rest)
+        if [ -z "${TEST_REST_AFTER_TIERS:-}" ]; then
+            cargo_args+=(--lib --bins)
+            filters+=(--skip needs_host::)
+        fi
+        ;;
 esac
 
 for f in "$REPO"/tests/*.rs; do
@@ -94,8 +106,21 @@ for f in "$REPO"/tests/*.rs; do
 
     # Positive filters would also remove the library and binary unit tests.
     # Exclude the other modules when those targets are part of the tier.
+    #
+    # `rest` NAMES WHAT THE TIERS BEFORE IT DID NOT RUN (#723). Unset, that
+    # is the unit suites: everything the oracle and kernel tiers leave out.
+    # Set, the unit, oracle and kernel tiers have already run, so what is
+    # left is the fixture readers -- the `images` tier -- and every other
+    # module is skipped here rather than trusted to have run elsewhere.
     case "$tier" in
-        unit|rest) [ "$file_tier" = unit ] || filters+=(--skip "$name::") ;;
+        unit) [ "$file_tier" = unit ] || filters+=(--skip "$name::") ;;
+        rest)
+            if [ -n "${TEST_REST_AFTER_TIERS:-}" ]; then
+                [ "$file_tier" != images ] || filters+=("$name::")
+            else
+                [ "$file_tier" = unit ] || filters+=(--skip "$name::")
+            fi
+            ;;
         all) [ "$file_tier" != android ] || filters+=(--skip "$name::") ;;
         *) [ "$file_tier" != "$tier" ] || filters+=("$name::") ;;
     esac
