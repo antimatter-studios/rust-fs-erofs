@@ -179,6 +179,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -247,6 +254,12 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci-reuse-queue-result.sh >> "$GITHUB_OUTPUT"
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   unit-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
@@ -269,6 +282,13 @@ jobs:
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
@@ -369,6 +389,12 @@ jobs:
           name: tier-logs-unit
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   fixtures-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
@@ -390,6 +416,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       # GENERATED ONCE, THEN USED AGAIN, on every runner: the images are the same
       # while what makes them is (scripts/fixtures-key.sh). A merge queue branch reads
       # what main saved (fixtures-main.yml), never what another queue branch saved.
@@ -466,6 +499,12 @@ jobs:
             fixtures.tar.gz
             fixtures.sha256
           key: ${{ steps.key.outputs.key }}
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
       - uses: actions/upload-artifact@v4
         with:
           name: fixtures
@@ -493,6 +532,13 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
@@ -585,6 +631,12 @@ jobs:
           name: tier-logs-x86_64
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   test-arm64-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -606,6 +658,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
@@ -672,6 +731,12 @@ jobs:
           name: tier-logs-aarch64
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   guest-smoke-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
@@ -698,6 +763,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -726,6 +798,12 @@ jobs:
           name: tier-logs-guest-smoke
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   # The tools as a Windows user gets them (#185): built natively for
   # x86_64-pc-windows-msvc on windows-latest and for aarch64-pc-windows-msvc
@@ -976,6 +1054,13 @@ jobs:
       CARGO_SEMVER_CHECKS_VERSION: "0.50.0"
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
@@ -1073,6 +1158,12 @@ jobs:
           name: erofs-lz4hc-benchmark
           path: lz4hc-benchmark.txt
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
       - name: Every check ran and succeeded
         if: ${{ !cancelled() }}
         env:
