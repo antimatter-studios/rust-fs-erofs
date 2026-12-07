@@ -50,6 +50,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on these runners is capped at 4 GiB -- the FLTH_SHARED_MEMORY note in
+      # ci.yml is what keeps the guest inside it -- which is the budget the
+      # report is given.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       # GENERATED ONCE, THEN USED AGAIN, on every runner: the images are the same
       # while what makes them is (scripts/fixtures-key.sh). A merge queue branch reads
       # what main saved (fixtures-main.yml), never what another queue branch saved.
@@ -126,3 +133,9 @@ jobs:
             fixtures.tar.gz
             fixtures.sha256
           key: ${{ steps.key.outputs.key }}
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
