@@ -15,85 +15,48 @@ env:
   FLTH_SHARED_MEMORY: 2G
 
 jobs:
-  test-gate:
+  verify-tag-gate:
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        run: runner-gate pick linux-x64-kvm
+        run: runner-gate pick linux-x64
 
-  test:
-    name: test
-    needs: test-gate
-    runs-on: ${{ needs.test-gate.outputs.runner }}
-    timeout-minutes: 90
+  # Cheap and release-specific: a tag that disagrees with Cargo.toml would
+  # publish a version nobody asked for, and a version number taken by
+  # mistake cannot be reclaimed.
+  verify-tag:
+    needs: verify-tag-gate
+    name: verify tag matches Cargo.toml
+    runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v5
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
-
-      - name: Install chore
-        run: scripts/ci-install-chore.sh
-      - name: chore siblings
-        # rust-fs-core (whose scripts run in place) and fs-linux-test-harness, at
-        # the refs pinned in chores.yml.
-        run: chore siblings
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.95.0
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-
-      - name: verify tag matches Cargo.toml version
+      - name: compare tag against the manifest
+        shell: bash
         run: |
+          set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
           crate_ver=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"(.*)"/\1/')
           if [ "$tag" != "$crate_ver" ]; then
             echo "tag $tag does not match Cargo.toml version $crate_ver" >&2
             exit 1
           fi
+          echo "tag and Cargo.toml agree on $crate_ver"
 
-      # THE ORACLE TOOLS ARE NOT INSTALLED HERE. They live in the
-      # fs-linux-test-harness guest, built from source by
-      # scripts/vm-setup.sh, which is the same place `chore test` reaches
-      # them from on a developer's machine. What stood here was a 60-line
-      # source build of erofs-utils 1.9.1 on the runner, duplicated from
-      # ci.yml, and `cargo test -- --ignored` to opt the oracles back in.
-      - name: Upstream virtiofsd 1.14.0
-        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
-        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
-        # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
-        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
-
-      - name: chore fixtures
-        run: chore fixtures
-      - name: chore lint
-        run: chore lint
-      - name: chore test
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
-        run: chore test
-      - name: Report peak test RSS
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/report-test-rss
-      - name: Keep the tier logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tier-logs-release
-          path: tmp/logs/*.log
-          if-no-files-found: error
+  # THE BRANCH GATE, UNMODIFIED. What stood here was a copy of it: the
+  # package install, the virtiofsd action, the VM host setup, the box
+  # cache, `chore fixtures`, `chore lint`, `chore test` and the tier
+  # logs, all of it maintained twice and free to drift. On a tag the tree
+  # has already passed on main, so the re-test is the one definition:
+  # ci.yml, at the tag's commit.
+  gate:
+    name: branch gate
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
 
   # THE COMMAND-LINE TOOLS, as a downloadable install prefix, riding the
   # library's release at the same version: one tag, one version, one
@@ -122,7 +85,7 @@ jobs:
   # rust-toolchain.toml's channel; tests/release_attestation.rs fails when
   # either disagrees, or when the call is not pinned by commit SHA.
   cli:
-    needs: [test, publish]
+    needs: [gate, publish]
     permissions:
       contents: write
       id-token: write
@@ -175,7 +138,7 @@ jobs:
             --submit --token $env:WINGET_TOKEN
 
   publish-gate:
-    needs: test
+    needs: gate
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -186,7 +149,7 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: [test, publish-gate]
+    needs: [gate, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     # The only job with any write grant, because it is the only one that
