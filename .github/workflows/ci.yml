@@ -99,6 +99,11 @@ on:
   # are how work arrives here.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Callable so the release workflow runs THIS gate rather than keeping
+  # its own copy. The two previously duplicated the fixture build, the
+  # tier commands and the oracle run, and a release gate weaker than the
+  # branch gate still reports green.
+  workflow_call:
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.

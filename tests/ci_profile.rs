@@ -1856,46 +1856,55 @@ mod cross_validation_paths_rules {
     }
 }
 
-/// THE SHIPPING GATE runs the same chore tasks as the pull-request gate,
-/// in one job: `ubuntu-latest` is x86_64 with KVM, so it builds the
-/// fixtures itself through the harness VM -- `ci-setup-linux.sh`, then
-/// `chore fixtures` -- and then runs `chore test`, unconditionally.
+/// THE RELEASE RE-TESTS BY CALLING THE BRANCH GATE, in one reusable call:
+/// `ci.yml` is callable, and `release.yml`'s `gate` job `uses` it. What
+/// stood here was a second copy of the test pipeline -- its own toolchain
+/// install, its own Vagrant box cache, its own fixture build and its own
+/// tier commands -- so the release gate could check less than the branch
+/// gate and still report green. The tag's tree has already passed on main;
+/// the re-test is now the one definition, and it cannot drift from itself.
+///
+/// The two jobs release-specific work keeps are the tag's version check --
+/// a tag that disagrees with Cargo.toml would publish a version nobody
+/// asked for -- and nothing else.
 ///
 /// None of the scripts the harness replaced may come back: the native
 /// sudo generator, the in-repo VM builder and e2fsck runner, and the
 /// in-repo VM wrapper are deleted, and a step naming one fails on a tag,
 /// after the version is committed to. And nothing ships -- neither the
-/// packaged binary nor the crates.io upload -- unless `test` passed.
+/// packaged binary nor the crates.io upload -- unless `gate` passed.
 #[test]
-fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
+fn the_release_gate_calls_the_branch_gate_instead_of_keeping_a_copy() {
     let path = workflow_path("release.yml");
     let text = read_or_panic(&path);
     let document = load_document(&text, &path);
-    let test = job(&document, "test", &path);
-    assert_unconditional(test, "test", "release.yml");
-    let steps = steps_of(test, "test");
 
-    let setup = steps
-        .iter()
-        .position(|step| run_of(step).contains("ci-setup-linux.sh"))
-        .unwrap_or_else(|| {
-            panic!("release jobs.test must set the VM host up with the harness's ci-setup-linux.sh")
-        });
-    let build = steps
-        .iter()
-        .position(|step| {
-            chore_invocations(run_of(step))
-                .iter()
-                .any(|t| t == "fixtures")
-        })
-        .unwrap_or_else(|| panic!("release jobs.test must run `chore fixtures`"));
-    assert!(
-        setup < build,
-        "release jobs.test must set up the VM host before `chore fixtures` needs it"
+    let gate = job(&document, "gate", &path);
+    assert_eq!(
+        field(gate, "uses").and_then(Yaml::as_str),
+        Some("./.github/workflows/ci.yml"),
+        "release jobs.gate must call ci.yml: the release re-tests the one definition, \
+         not a copy of it"
     );
+
+    // The call is a workflow only if ci.yml says it may be called, and the
+    // gate inside it is the one the branch runs.
+    let ci_path = workflow_path("ci.yml");
+    let ci_text = read_or_panic(&ci_path);
+    let ci = load_document(&ci_text, &ci_path);
     assert!(
-        runs_chore(steps, "test"),
-        "release jobs.test must run `chore test`"
+        field(&ci, "on")
+            .and_then(|on| field(on, "workflow_call"))
+            .is_some(),
+        "ci.yml must be callable (`on: workflow_call:`), or release.yml's call runs nothing"
+    );
+
+    let verify = job(&document, "verify-tag", &path);
+    assert!(
+        steps_of(verify, "verify-tag")
+            .iter()
+            .any(|step| run_of(step).contains("Cargo.toml")),
+        "release jobs.verify-tag must compare the tag with Cargo.toml"
     );
 
     let jobs = field(&document, "jobs")
@@ -1931,13 +1940,13 @@ fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
     // Every shipping job -- the crates.io upload, and the call to core's
     // release-cli workflow that packages the command-line tarballs and
     // attaches them to the release -- follows one rule: nothing ships
-    // unless `test` passed.
+    // unless the branch gate passed.
     for shipping in ["publish", "cli"] {
         assert!(
             needs_of(job(&document, shipping, &path))
                 .iter()
-                .any(|n| n == "test"),
-            "release jobs.{shipping} must need jobs.test: nothing ships untested"
+                .any(|n| n == "gate"),
+            "release jobs.{shipping} must need jobs.gate: nothing ships untested"
         );
     }
 }
