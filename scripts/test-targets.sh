@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# test-targets.sh unit|images|oracle|kernel|android|all — print the `cargo test`
-# target and libtest arguments for one tier of the suite.
+# test-targets.sh unit|images|oracle|kernel|android|all|rest — print the
+# `cargo test` target and libtest arguments for one tier of the suite.
 #
 #   unit    the library, the binaries, and every test module that reaches
 #           neither a fixture nor the VM: no tool, no kernel, no harness
@@ -11,9 +11,13 @@
 #   kernel  every test module that mounts one of our images with the real
 #           kernel (in the VM)
 #   all     every test the four tiers above cover, in one selection:
-#           what `chore test:native` runs once as the whole suite. NOT
-#           `cargo test` with no arguments, which would also pick up
-#           `android` and fail on a fixture that machine cannot have
+#           what the in-guest suite runs. NOT `cargo test` with no
+#           arguments, which would also pick up `android` and fail on a
+#           fixture that machine cannot have
+#   rest    the unit selection in the test-opt profile: `chore test:native`
+#           runs the images, oracle and kernel tiers in that profile first,
+#           so the release pass runs only what they did not, and running
+#           them a second time would prove nothing new
 #   android the real Android EROFS image suite, whose fixture is Google's
 #           to distribute and so is downloaded, never committed. ITS OWN
 #           TIER AND IN NO OTHER: `chore test` does not run it; the
@@ -50,14 +54,14 @@ ANDROID=oracle_android
 
 tier="${1:-}"
 case "$tier" in
-    unit|images|oracle|kernel|android|all) ;;
-    *) echo "usage: test-targets.sh unit|images|oracle|kernel|android|all" >&2; exit 2 ;;
+    unit|images|oracle|kernel|android|all|rest) ;;
+    *) echo "usage: test-targets.sh unit|images|oracle|kernel|android|all|rest" >&2; exit 2 ;;
 esac
 
 cargo_args=(--test integration)
 filters=()
 case "$tier" in
-    unit) cargo_args+=(--lib --bins); filters+=(--skip needs_host::) ;;
+    unit|rest) cargo_args+=(--lib --bins); filters+=(--skip needs_host::) ;;
     all) cargo_args+=(--lib --bins) ;;
 esac
 
@@ -91,7 +95,7 @@ for f in "$REPO"/tests/*.rs; do
     # Positive filters would also remove the library and binary unit tests.
     # Exclude the other modules when those targets are part of the tier.
     case "$tier" in
-        unit) [ "$file_tier" = unit ] || filters+=(--skip "$name::") ;;
+        unit|rest) [ "$file_tier" = unit ] || filters+=(--skip "$name::") ;;
         all) [ "$file_tier" != android ] || filters+=(--skip "$name::") ;;
         *) [ "$file_tier" != "$tier" ] || filters+=("$name::") ;;
     esac
