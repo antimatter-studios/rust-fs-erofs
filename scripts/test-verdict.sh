@@ -5,12 +5,12 @@
 # (written by ../rust-fs-core/scripts/tier.sh); this reads the cargo result lines out of them
 # and prints the total.
 #
-# WHAT THE NUMBER COUNTS is EXECUTIONS, not distinct tests: `chore test` runs
-# the oracle and kernel tiers on their own and then again inside the whole
-# release suite, so those tests are counted twice, on purpose. A distinct-test
-# count would be the same number whether or not the tiers still ran, and the
-# thing worth noticing here is a tier quietly stopping -- which shows up as a
-# drop in this number and in nothing else.
+# WHAT THE NUMBER COUNTS is EXECUTIONS, and `chore test` runs each test once:
+# its tiers and its release pass are disjoint (#403, #723), so the total is the
+# distinct tests that invocation ran. It is a count of what RAN rather than of
+# what exists, so a tier quietly stopping shows up as a drop here and in nothing
+# else -- and a suite a pass ran twice as a rise, which tests/ci_profile.rs
+# refuses outright.
 #
 # A missing log is a failure, not a zero: it means a tier did not run.
 set -euo pipefail

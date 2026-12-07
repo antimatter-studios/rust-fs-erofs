@@ -1421,13 +1421,11 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
             _ => None,
         })
         .collect();
-    for subtask in [
-        "test:unit",
-        "test:images",
-        "test:oracle",
-        "test:kernel",
-        "test:scripts",
-    ] {
+    // `test:images` is NOT in this list any more: `test:native` runs the
+    // fixture readers as its release pass instead of as a subtask, so that
+    // they run once per invocation (#723). That the pass selects them is
+    // asserted by the guard below, and the subtask by the arm64 job's own.
+    for subtask in ["test:unit", "test:oracle", "test:kernel", "test:scripts"] {
         assert!(
             subtasks.contains(&subtask),
             "chores.yml `test:native` must run `task: {subtask}`; it runs {subtasks:?}"
@@ -1445,22 +1443,27 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         );
     }
     // THE RELEASE PASS RUNS THE REST, AND `rest` IS WHAT MAKES IT THE
-    // REST. The images, oracle and kernel tiers already ran above in
-    // test-opt from the same executable, so `all` ran every one of them
-    // again and proved nothing new. `rest` is the unit selection in that
-    // profile: the one part of the suite whose own tier is the debug
-    // build. Not a bare `cargo test` either -- that would also select the
+    // REST (#403, #723). `test:native` runs the unit tier, then the
+    // oracle and kernel tiers, then a pass of its own. `all` ran every one
+    // of them again and proved nothing new. `rest` with
+    // TEST_REST_AFTER_TIERS=1 is what those tiers did NOT run -- the
+    // fixture readers -- and without the variable it is the unit selection
+    // in test-opt, which is what a caller with no earlier tiers wants.
+    // Not a bare `cargo test` either -- that would also select the
     // Android suite, whose downloaded fixture no machine here can be
     // expected to have.
+    //
+    // The guard below proves the selection is exactly the `images` tier;
+    // this proves the task sets the variable that makes it so.
     assert!(
         commands.iter().any(|c| {
             let as_cargo = c.replace(TEST_WRAPPER, "cargo test");
             as_cargo.contains("cargo test")
                 && as_cargo.contains("--profile test-opt")
-                && as_cargo.contains("test-targets.sh rest")
+                && as_cargo.contains("TEST_REST_AFTER_TIERS=1 scripts/test-targets.sh rest")
         }),
         "chores.yml `test:native` must run the rest in the test-opt profile, \
-         selected with `scripts/test-targets.sh rest`; it runs {commands:?}"
+         selected with `TEST_REST_AFTER_TIERS=1 scripts/test-targets.sh rest`; it runs {commands:?}"
     );
     assert!(
         task("lint").cmds.iter().any(|cmd| matches!(
@@ -1472,6 +1475,215 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         )),
         "chores.yml `lint` must run clippy with `cli`, `bench-reuse` and `bench-liblz4`: the CLI \
          target and both benchmark encoder paths must be linted"
+    );
+}
+
+/// What one `scripts/test-targets.sh` selection runs.
+#[derive(Debug)]
+struct Selection {
+    /// The `tests/*.rs` suites it selects, by file stem.
+    suites: std::collections::BTreeSet<String>,
+    /// Whether it also runs the library and binary unit tests.
+    lib_and_bins: bool,
+}
+
+/// The `tests/*.rs` suites, by file stem: every one but `main`, which is
+/// the integration binary's own entry point.
+fn all_suites() -> std::collections::BTreeSet<String> {
+    let dir = manifest_dir().join("tests");
+    let mut suites = std::collections::BTreeSet::new();
+    for entry in
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+    {
+        let path = entry.expect("a directory entry of tests/").path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .expect("a test file has a stem")
+            .to_string_lossy()
+            .into_owned();
+        if stem != "main" {
+            suites.insert(stem);
+        }
+    }
+    suites
+}
+
+/// Run `scripts/test-targets.sh` and read back what it selects.
+///
+/// Ask the REAL script, because the selection is derived from the tests by
+/// grep and only running it answers. A tier's output names its targets
+/// before `--` and its libtest filters after it: the modules under the
+/// `integration` target positively (`name::`) when the tier is a single
+/// one, and negatively (`--skip name::`) when it is the unit selection or
+/// `all`. A module of neither kind is one the tier does not run.
+///
+/// `rest_after_tiers` sets the variable `test:native` sets (#723), and
+/// REMOVES it otherwise: a TEST_REST_AFTER_TIERS exported in the
+/// developer's shell would narrow the selection this file is asserting a
+/// partition over, and the failure would name the wrong tier.
+fn selection_of(tier: &str, rest_after_tiers: bool) -> Selection {
+    let script = manifest_dir().join("scripts/test-targets.sh");
+    let mut command = std::process::Command::new("bash");
+    command.arg(&script).arg(tier).current_dir(manifest_dir());
+    if rest_after_tiers {
+        command.env("TEST_REST_AFTER_TIERS", "1");
+    } else {
+        command.env_remove("TEST_REST_AFTER_TIERS");
+    }
+    let out = command
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run {}: {e}", script.display()));
+    assert!(
+        out.status.success(),
+        "{} {tier} exited {:?}:\n{}",
+        script.display(),
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let (targets, filters) = text
+        .split_once("\n--\n")
+        .expect("tier selection must supply libtest arguments");
+
+    let mut suites = std::collections::BTreeSet::new();
+    let mut lib_and_bins = false;
+    let mut words = targets.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "--lib" | "--bins" => lib_and_bins = true,
+            // `integration` is the binary every module above lives in, so
+            // it says nothing about which suites run.
+            "--test" => match words.next().expect("--test with no name") {
+                "integration" => {}
+                name => {
+                    suites.insert(name.to_string());
+                }
+            },
+            _ => {}
+        }
+    }
+
+    let mut positives = std::collections::BTreeSet::new();
+    let mut skips = std::collections::BTreeSet::new();
+    let mut lines = filters.lines();
+    while let Some(line) = lines.next() {
+        if line == "--skip" {
+            if let Some(name) = lines.next() {
+                skips.insert(name.trim_end_matches("::").to_string());
+            }
+            continue;
+        }
+        if let Some(name) = line.strip_suffix("::") {
+            positives.insert(name.to_string());
+        }
+    }
+    // Positive filters replace the set; skips narrow it. `unit` and `all`
+    // carry no positive filter, so they start from every module.
+    let mut modules = if positives.is_empty() {
+        all_suites()
+    } else {
+        positives.clone()
+    };
+    modules.remove("lookup_allocations");
+    modules.remove("streaming_memory");
+    for skip in &skips {
+        modules.remove(skip);
+    }
+    suites.extend(modules);
+    Selection {
+        suites,
+        lib_and_bins,
+    }
+}
+
+/// THE RELEASE PASS RUNS ONLY WHAT THE TIERS BEFORE IT DID NOT (#723).
+///
+/// `test:native` runs the unit tier, then the oracle and kernel tiers,
+/// then a pass of its own over `scripts/test-targets.sh rest` with
+/// `TEST_REST_AFTER_TIERS=1`. Three properties have to hold, and each
+/// fails silently:
+///
+///   1. it runs no suite a tier before it ran. A suite run twice is this
+///      task's cost and not its coverage: the pass used to select the
+///      unit suites again in test-opt, after the `unit` job and this
+///      task's own debug run had both run them, so about 533 tests were
+///      compiled and run a third time.
+///   2. it runs the library and binary unit tests in neither profile,
+///      for the same reason: those belong to the unit tier.
+///   3. nothing is left out. `rest` is derived from the tiers' own
+///      patterns, so a suite in no tier would be run by this pass and
+///      nowhere else -- and a pass that selected nothing is a green run
+///      that proved nothing, which the floor cannot see.
+///
+/// So the selection is asserted EQUAL to the `images` tier, the one tier
+/// that `test:native` no longer runs as a subtask, and the four tiers
+/// plus the pass are asserted to cover `tests/`.
+#[test]
+fn the_release_pass_runs_only_what_the_tiers_before_it_did_not() {
+    let release = selection_of("rest", true);
+    assert!(
+        !release.suites.is_empty(),
+        "scripts/test-targets.sh rest selects no suite with TEST_REST_AFTER_TIERS=1, so \
+         `test:native`'s release pass runs nothing and the floor it reports is a count of \
+         zero -- every assertion below would then hold over nothing"
+    );
+    let mut tiers = std::collections::BTreeSet::new();
+    for tier in ["unit", "oracle", "kernel"] {
+        let selection = selection_of(tier, false);
+        assert!(
+            !selection.lib_and_bins || tier == "unit",
+            "scripts/test-targets.sh {tier} runs the library and binary tests outside the \
+             unit tier"
+        );
+        tiers.extend(selection.suites);
+    }
+    let twice: Vec<&String> = release
+        .suites
+        .iter()
+        .filter(|suite| tiers.contains(*suite))
+        .collect();
+    assert!(
+        twice.is_empty(),
+        "these suites are in the release pass of `chore test:native` and in a tier that has \
+         already run in the same invocation, so they run twice. `test:native` sets \
+         TEST_REST_AFTER_TIERS=1 for exactly this, and scripts/test-targets.sh derives the \
+         selection from the tiers' own patterns: {twice:?}"
+    );
+    // Asked after the overlap, so that a pass which reruns the unit suites
+    // names them rather than failing on the library tests it also runs.
+    assert!(
+        !release.lib_and_bins,
+        "the release pass of `chore test:native` runs the library and binary unit tests, \
+         which the unit tier has already run in the debug build it exists for"
+    );
+
+    let images = selection_of("images", false);
+    assert_eq!(
+        release.suites, images.suites,
+        "the release pass of `chore test:native` is not the `images` tier. It is meant to be \
+         what no tier before it runs -- the fixture readers -- and a difference here is either \
+         a suite that no tier runs, in the release pass alone, or one that has already run, in \
+         neither"
+    );
+
+    let mut covered = tiers.clone();
+    covered.extend(images.suites);
+    covered.extend(release.suites.iter().cloned());
+    // The Android suite is the nightly android.yml tier's alone: no pull
+    // request fetches its fixture, so `chore test` never runs it.
+    covered.extend(selection_of("android", false).suites);
+    let suites = all_suites();
+    let missing: Vec<&String> = suites
+        .iter()
+        .filter(|suite| !covered.contains(*suite))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these suites are in tests/ and in no tier and in no release pass, so `chore test` \
+         never runs them: {missing:?}"
     );
 }
 

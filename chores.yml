@@ -560,6 +560,13 @@ tasks:
     # /dev/kvm, so no VM can start there. Before the fixtures existed
     # that job read no mkfs.erofs image at all, on the architecture this
     # crate actually ships on.
+    #
+    # `test:native`'s release pass runs THIS SELECTION, as the
+    # `test-targets.sh rest` selection with TEST_REST_AFTER_TIERS=1
+    # (asserted equal to `images` in tests/ci_profile.rs). The pass
+    # replaced `task: test:images` there so the fixture readers run once
+    # per invocation (#723); this task stays for the arm64 job and for a
+    # developer asking for this tier alone.
     cmds:
       - '../rust-fs-core/scripts/tier.sh test:images images 120 8000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh images)'
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 3'
@@ -770,14 +777,21 @@ tasks:
         "{{.CHORE_EXE}}" test:native
 
   test:native:
-    desc: 'The suite on this (Linux) host: unit (debug), the fixtures, the oracles, the kernel oracles, the rest (release), the scripts'
+    desc: 'The suite on this (Linux) host: unit (debug), the fixtures, the oracles, the kernel oracles, the fixture readers (release), the scripts'
     # Checks for the host tools and the fixtures FIRST and fails naming
     # the task that provides them, rather than letting several hundred
     # tests each fail on the same missing image.
     #
-    # test:oracle and test:kernel run before the whole suite, which runs
-    # those tests again: the price of their evidence being in every log,
-    # and of `test` staying plainly "everything".
+    # EVERY SUITE RUNS ONCE. The tiers above are disjoint, and the release
+    # pass selects what they did not run (`scripts/test-targets.sh rest`
+    # with TEST_REST_AFTER_TIERS=1), which is the fixture readers -- the
+    # `images` tier's own selection, run here instead of as a fifth task.
+    # It used to be that selection again plus every unit suite in
+    # test-opt, after the `unit` job and this task's own debug run had
+    # both run them: about 533 tests compiled and run a second time in a
+    # profile whose only difference is overflow checks, which are on in
+    # debug and off in test-opt, so the debug run is the stricter one.
+    # rust-fs-xfs made the same trade (#723).
     #
     # NOT test:android. That tier needs a downloaded fixture no pull
     # request fetches, and `test` must mean the same thing on every
@@ -786,30 +800,30 @@ tasks:
       - task: test:unit
       - scripts/tools.sh --check
       - test-disks/build-fixtures.sh --check
-      - task: test:images
       - task: test:oracle
       - task: test:kernel
-      # `rest`, not `all`: the images, oracle and kernel tiers above
-      # already ran in test-opt from the same executable, so `all` ran
-      # every one of them a second time and proved nothing new. `rest` is
-      # the unit selection in that profile, the one part of the suite
-      # whose own tier is the debug build. Not a bare `cargo test` either:
-      # that would also select the Android suite, whose fixture no machine
-      # here can be expected to have.
+      # `rest` AFTER those tiers, not `all`: they have already run in
+      # test-opt from the same executable, so `all` would run every one of
+      # them a second time and prove nothing new. Not a bare `cargo test`
+      # either: that would also select the Android suite, whose fixture no
+      # machine here can be expected to have.
       #
-      # `--quiet` because the rest repeats tests whose names the unit tier
-      # already logged: one line per test was 642 of the 903 lines run
-      # 39173503690 printed against this 900 budget (#244). Quiet, libtest
-      # prints a row of dots per test binary and keeps the `running N
-      # tests` and `test result:` lines test-floor.sh counts, and a
-      # failure still prints its name and output.
-      - '../rust-fs-core/scripts/tier.sh "test:native (the rest, release)" suite 900 50000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh rest) --quiet'
-      # The rest is the unit selection, one profile apart, so the unit
-      # tier's floor is the right one for it too:
-      # #239 adds one declared preservation test to the 528-case floor (#235).
-      # #240 adds one declared export policy test.
-      # #233 adds one declared damaged-tree export test.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored suite 531'
+      # The selection is derived from the tiers' own patterns by
+      # `scripts/test-targets.sh`, never a second list of suites to skip.
+      # No `--quiet`: the pass now names the fixture readers' tests,
+      # nothing else in this job names them, and the outcome list in
+      # ci.yml keeps them by name.
+      - 'TEST_REST_AFTER_TIERS=1 ../rust-fs-core/scripts/tier.sh "test:native (the fixture readers, release)" images 120 8000 -- scripts/test.sh --locked --profile test-opt $(TEST_REST_AFTER_TIERS=1 scripts/test-targets.sh rest)'
+      # The fixture readers alone, so the `images` tier's own floor holds
+      # the pass: 3, the tests `scripts/test-targets.sh images` selects in
+      # tests/fixture_matrix.rs. The 531 here was the unit suites and the
+      # fixture readers together, and it would fail a pass that no longer
+      # runs the unit suites.
+      #
+      # NOT re-measured here: the fixtures are built in the harness VM, so
+      # the number is the images tier's own measurement (chores.yml's table
+      # at the top), and the budget is that tier's too.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 3'
       - task: test:scripts
       # The command-line tools, built and staged from this checkout, then
       # tested as installed. A separate invocation because test:cli reads
@@ -817,7 +831,8 @@ tasks:
       - task: cli:install
       - 'PATH="$(scripts/cli-install.sh --print-bin-dir):$PATH" "{{.CHORE_EXE}}" test:cli'
       # THE LAST LINE: one number across the tiers, and where the detail is.
-      - scripts/test-verdict.sh unit images oracle kernel suite cli
+      # `images`, not `suite`: the release pass writes that tier's log.
+      - scripts/test-verdict.sh unit images oracle kernel cli
 
   cli:install:
     desc: 'Build the command-line tools (release, --features cli) and stage them as an install prefix: tmp/cli/bin under every name, tmp/cli/share the man pages and completions'
