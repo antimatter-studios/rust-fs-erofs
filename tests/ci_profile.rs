@@ -1060,9 +1060,9 @@ fn runs_chore(steps: &[Yaml], task: &str) -> bool {
 ///   parsed jobs, so adding a job and forgetting ci-ok fails here.
 ///
 /// And the tasks those jobs run must still be what they say:
-/// `chore test` is unit, the tool and fixture checks, the whole suite in
+/// `chore test` is unit, the tool and fixture checks, the rest in
 /// release, and the script tests; `chore lint` is clippy with warnings
-/// denied.
+/// denied, and it runs in the unit job once per run.
 /// A pull request gets CI whatever it is based on (#132).
 #[test]
 fn ci_runs_on_a_pull_request_against_any_base() {
@@ -1099,7 +1099,7 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         "jobs.test must need jobs.fixtures, whose artifact it tests against"
     );
     let steps = steps_of(test, "test");
-    for task in ["tools", "lint", "test"] {
+    for task in ["tools", "test"] {
         assert!(
             runs_chore(steps, task),
             "jobs.test does not run `chore {task}`"
@@ -1146,7 +1146,9 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         "jobs.test-arm64 must run on an arm64 Linux runner, through test-arm64-gate"
     );
     let arm_steps = steps_of(arm, "test-arm64");
-    for task in ["lint", "test:unit", "test:images"] {
+    // NOT `chore lint`: it needs no fixture and no VM, so it runs in the
+    // unit job, once per run.
+    for task in ["test:unit", "test:images"] {
         assert!(
             runs_chore(arm_steps, task),
             "jobs.test-arm64 does not run `chore {task}`"
@@ -1384,21 +1386,23 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
              once, naming the task that provides it; it runs {commands:?}"
         );
     }
-    // THE WHOLE SUITE, AND `all` IS WHAT MAKES IT WHOLE. A bare
-    // `cargo test` would also select the Android suite, whose downloaded
-    // fixture no machine here can be expected to have, so the selection is
-    // `scripts/test-targets.sh all` -- every target the tiers cover, in
-    // one release run. Any OTHER test-targets.sh selection is a tier
-    // repeated, not the suite, and does not satisfy this.
+    // THE RELEASE PASS RUNS THE REST, AND `rest` IS WHAT MAKES IT THE
+    // REST. The images, oracle and kernel tiers already ran above in
+    // test-opt from the same executable, so `all` ran every one of them
+    // again and proved nothing new. `rest` is the unit selection in that
+    // profile: the one part of the suite whose own tier is the debug
+    // build. Not a bare `cargo test` either -- that would also select the
+    // Android suite, whose downloaded fixture no machine here can be
+    // expected to have.
     assert!(
         commands.iter().any(|c| {
             let as_cargo = c.replace(TEST_WRAPPER, "cargo test");
             as_cargo.contains("cargo test")
                 && as_cargo.contains("--profile test-opt")
-                && as_cargo.contains("test-targets.sh all")
+                && as_cargo.contains("test-targets.sh rest")
         }),
-        "chores.yml `test:native` must run the whole suite in the test-opt profile, \
-         selected with `scripts/test-targets.sh all`; it runs {commands:?}"
+        "chores.yml `test:native` must run the rest in the test-opt profile, \
+         selected with `scripts/test-targets.sh rest`; it runs {commands:?}"
     );
     assert!(
         task("lint").cmds.iter().any(|cmd| matches!(

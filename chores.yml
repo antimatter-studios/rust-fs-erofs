@@ -770,7 +770,7 @@ tasks:
         "{{.CHORE_EXE}}" test:native
 
   test:native:
-    desc: 'The suite on this (Linux) host: unit (debug), the fixtures, the oracles, the kernel oracles, everything (release), the scripts'
+    desc: 'The suite on this (Linux) host: unit (debug), the fixtures, the oracles, the kernel oracles, the rest (release), the scripts'
     # Checks for the host tools and the fixtures FIRST and fails naming
     # the task that provides them, rather than letting several hundred
     # tests each fail on the same missing image.
@@ -789,17 +789,23 @@ tasks:
       - task: test:images
       - task: test:oracle
       - task: test:kernel
-      # `all`, not a bare `cargo test`: that would also select the
-      # Android suite, whose fixture no machine here can be expected to
-      # have.
+      # `rest`, not `all`: the images, oracle and kernel tiers above
+      # already ran in test-opt from the same executable, so `all` ran
+      # every one of them a second time and proved nothing new. `rest` is
+      # the unit selection in that profile, the one part of the suite
+      # whose own tier is the debug build. Not a bare `cargo test` either:
+      # that would also select the Android suite, whose fixture no machine
+      # here can be expected to have.
       #
-      # `--quiet` because the suite repeats tests whose names the unit,
-      # oracle and kernel tiers already log: one line per test was 642 of
-      # the 903 lines run 39173503690 printed against this 900 budget
-      # (#244). Quiet, libtest prints a row of dots per test binary and
-      # keeps the `running N tests` and `test result:` lines test-floor.sh
-      # counts, and a failure still prints its name and output.
-      - '../rust-fs-core/scripts/tier.sh "test:native (whole suite, release)" suite 900 50000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all) --quiet'
+      # `--quiet` because the rest repeats tests whose names the unit tier
+      # already logged: one line per test was 642 of the 903 lines run
+      # 39173503690 printed against this 900 budget (#244). Quiet, libtest
+      # prints a row of dots per test binary and keeps the `running N
+      # tests` and `test result:` lines test-floor.sh counts, and a
+      # failure still prints its name and output.
+      - '../rust-fs-core/scripts/tier.sh "test:native (the rest, release)" suite 900 50000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh rest) --quiet'
+      # The rest is the unit selection, one profile apart, so the unit
+      # tier's floor is the right one for it too:
       # #239 adds one declared preservation test to the 528-case floor (#235).
       # #240 adds one declared export policy test.
       # #233 adds one declared damaged-tree export test.

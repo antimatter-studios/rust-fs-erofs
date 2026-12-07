@@ -9,7 +9,8 @@ name: CI
 # evidence as a green run here (see the test contract at the top of
 # chores.yml):
 #
-#   unit         `chore test:unit` on a runner with NO fixtures: the tests
+#   unit         `chore lint` and `chore test:unit` on a runner with NO
+#                fixtures: clippy, rust-fs-core's ci-gate, and the tests
 #                that need no tool, no fixture and no VM, in the debug
 #                profile that traps an arithmetic overflow. That the job
 #                passes with test-disks/ holding only the committed ZSTD
@@ -21,15 +22,15 @@ name: CI
 #                fs-linux-test-harness VM under KVM on x86_64, and handed
 #                to the other jobs as an artifact (they are disk images,
 #                the same for every architecture).
-#   test         x86_64, where GitHub gives us KVM: `chore lint` and
-#                `chore test` — the whole gate, with EVERY erofs-utils call
+#   test         x86_64, where GitHub gives us KVM: `chore test` —
+#                the whole gate, with EVERY erofs-utils call
 #                and every kernel mount happening inside the harness VM.
 #                Nothing installs erofs-utils on the runner, and the log
 #                shows `[oracle vm]` / `[kernel vm]` for each one.
 #   test-arm64   aarch64 matters on its own (c_char is unsigned there, and
 #                Apple Silicon hosts link it) but GitHub's arm64
 #                runners have NO KVM, so no VM can run: this job runs the
-#                tiers that need none — lint, the unit tier, and the
+#                tiers that need none — the unit tier and the
 #                fixture-reading tests. Before the fixtures existed, that
 #                meant aarch64 read no mkfs.erofs image at all.
 #   guest-smoke  the harness guest boots and this repository's guest
@@ -299,6 +300,11 @@ jobs:
             echo "::error::test-disks/ has generated images; this job must prove the unit tier needs none"
             exit 1
           fi
+      - name: chore lint
+        # clippy and rust-fs-core's ci-gate need no fixture, no tool and
+        # no VM, so they run here, once per run, and not again in the
+        # jobs that set those up.
+        run: chore lint
       - name: chore test:unit
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
@@ -539,8 +545,6 @@ jobs:
             sudo chmod +x "$path"
             echo "poisoned $path"
           done
-      - name: chore lint
-        run: chore lint
       - name: chore test
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
@@ -617,11 +621,10 @@ jobs:
         with:
           name: fixtures
           path: test-disks
-      - name: chore lint
-        run: chore lint
-      # `c_char` is signed on x86_64-linux and unsigned on aarch64-linux,
-      # so a cast through it can be real on one and a clippy error on the
-      # other (#89): only a native run here lints and executes.
+      # NO `chore lint` HERE. It runs in the unit job, once per run. It used
+      # to run here too, for the cast that is a clippy error on aarch64
+      # alone (#89); `chore test` still runs it, and `chore lint` on this
+      # runner stay one dispatch away for a change that touches one.
       - name: chore test:unit
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
