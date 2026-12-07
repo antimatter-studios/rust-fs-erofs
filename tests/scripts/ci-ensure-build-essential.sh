@@ -18,7 +18,7 @@ affected = {
     "fixtures-main.yml": ("fixtures",),
     "fuzz.yml": ("fuzz",),
     "real-erofs-performance.yml": ("benchmark",),
-    "release.yml": ("test", "publish"),
+    "release.yml": ("verify-tag", "publish"),
 }
 errors = []
 for filename, expected_jobs in affected.items():

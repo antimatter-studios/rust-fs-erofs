@@ -1865,49 +1865,60 @@ mod cross_validation_paths_rules {
 /// sudo generator, the in-repo VM builder and e2fsck runner, and the
 /// in-repo VM wrapper are deleted, and a step naming one fails on a tag,
 /// after the version is committed to. And nothing ships -- neither the
-/// packaged binary nor the crates.io upload -- unless `test` passed.
+/// THE RELEASE RE-TESTS BY CALLING THE BRANCH GATE.
+///
+/// What stood in `release.yml` was a copy of the gate: the package install,
+/// the virtiofsd action, the VM host setup, the box cache, `chore fixtures`,
+/// `chore lint`, `chore test` and the tier logs. Two copies of one gate drift,
+/// and the release copy was the one nobody ran on an ordinary change. On a tag
+/// the tree has already passed on main, so `gate` calls `ci.yml` at the tag's
+/// commit: one definition, and it cannot drift from itself.
 #[test]
-fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
+fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
     let path = workflow_path("release.yml");
     let text = read_or_panic(&path);
     let document = load_document(&text, &path);
-    let test = job(&document, "test", &path);
-    assert_unconditional(test, "test", "release.yml");
-    let steps = steps_of(test, "test");
 
-    let setup = steps
-        .iter()
-        .position(|step| run_of(step).contains("ci-setup-linux.sh"))
-        .unwrap_or_else(|| {
-            panic!("release jobs.test must set the VM host up with the harness's ci-setup-linux.sh")
-        });
-    let build = steps
-        .iter()
-        .position(|step| {
-            chore_invocations(run_of(step))
-                .iter()
-                .any(|t| t == "fixtures")
-        })
-        .unwrap_or_else(|| panic!("release jobs.test must run `chore fixtures`"));
-    assert!(
-        setup < build,
-        "release jobs.test must set up the VM host before `chore fixtures` needs it"
+    let gate = job(&document, "gate", &path);
+    assert_eq!(
+        field(gate, "uses").and_then(Yaml::as_str),
+        Some("./.github/workflows/ci.yml"),
+        "release jobs.gate must call ci.yml: the tag's tree has already been through \
+         it on main, and a second copy of the gate is a second definition of it"
     );
     assert!(
-        runs_chore(steps, "test"),
-        "release jobs.test must run `chore test`"
+        field(gate, "steps").is_none(),
+        "release jobs.gate has steps of its own: a job that calls a workflow runs none"
     );
 
+    // NOTHING ELSE RE-TESTS, and nothing else sets a guest up. A test step
+    // outside `gate` is the copy coming back.
     let jobs = field(&document, "jobs")
         .and_then(Yaml::as_mapping)
         .unwrap_or_else(|| panic!("{} has no jobs", path.display()));
     for (name, body) in jobs.iter() {
+        let name = name.as_str().unwrap_or("?");
         for step in field(body, "steps")
             .and_then(Yaml::as_sequence)
             .into_iter()
             .flatten()
         {
             let run = run_of(step);
+            if name == "gate" {
+                continue;
+            }
+            assert!(
+                !chore_invocations(run)
+                    .iter()
+                    .any(|t| t == "test" || t == "fixtures"),
+                "release jobs.{name} runs `chore test` or `chore fixtures`: the \
+                 re-test is jobs.gate's call to ci.yml: {run:?}"
+            );
+            assert!(
+                !run.contains("ci-setup-linux.sh"),
+                "release jobs.{name} sets the harness guest up itself, which only the \
+                 called gate does now: {run:?}"
+            );
             // None of what the harness replaced may come back: the
             // 60-line erofs-utils source build that stood in this
             // workflow and in ci.yml, and the `--ignored` opt-in that
@@ -1921,8 +1932,7 @@ fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
             ] {
                 assert!(
                     !run.contains(deleted),
-                    "release.yml jobs.{} runs `{deleted}`, which is deleted: {run:?}",
-                    name.as_str().unwrap_or("?")
+                    "release.yml jobs.{name} runs `{deleted}`, which is deleted: {run:?}"
                 );
             }
         }
@@ -1931,13 +1941,13 @@ fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
     // Every shipping job -- the crates.io upload, and the call to core's
     // release-cli workflow that packages the command-line tarballs and
     // attaches them to the release -- follows one rule: nothing ships
-    // unless `test` passed.
+    // unless the gate passed.
     for shipping in ["publish", "cli"] {
         assert!(
             needs_of(job(&document, shipping, &path))
                 .iter()
-                .any(|n| n == "test"),
-            "release jobs.{shipping} must need jobs.test: nothing ships untested"
+                .any(|n| n == "gate"),
+            "release jobs.{shipping} must need jobs.gate: nothing ships untested"
         );
     }
 }
