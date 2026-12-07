@@ -90,9 +90,28 @@ grep -q '^  pull_request:' "$wf" && ok || bad "ci.yml runs on pull_request"
 # Every other event or profile condition, on a job or a step, still counts.
 READY_PR="github.event_name != 'pull_request' || !github.event.pull_request.draft"
 event_gates() { # file -> lines gated on a profile or the event, the draft switch aside
-  grep -E "^\s+if:.*(profile|github\.event_name)" "$1" \
-    | grep -vxF -e "    if: $READY_PR" -e "    if: ($READY_PR) && always()" \
-    | wc -l
+  # The draft switch is removed exactly as scripts/check-ready-ci-gate.sh
+  # removes it for rust-fs-core's checker: the guard alone, the guard in
+  # front of always(), or the guard in front of the condition the job
+  # already had. Only what is left can be a condition on a profile or the
+  # event, and a joint condition that is not written that way is counted,
+  # not guessed at. The switch is a JOB condition: the same text on a step
+  # is not the switch, and still counts.
+  awk -v guard="$READY_PR" '
+    !/^[[:space:]]+if:/ { next }
+    /^    if: / {
+      line = substr($0, 9)
+      if (line == guard) next
+      always = "(" guard ") && always()"
+      if (line == always) next
+      prefix = "(" guard ") && ("
+      if (substr(line, 1, length(prefix)) == prefix && substr(line, length(line)) == ")")
+        line = substr(line, length(prefix) + 1, length(line) - length(prefix) - 1)
+      if (line ~ /profile|github\.event_name/) print
+      next
+    }
+    { if ($0 ~ /profile|github\.event_name/) print }
+  ' "$1" | wc -l
 }
 n="$(event_gates "$wf")"
 [ "$n" -eq 0 ] && ok || bad "no job or step is gated on a profile or the event, the draft switch aside (found $n)"

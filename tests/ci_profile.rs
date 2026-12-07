@@ -333,12 +333,16 @@ fn release_in(arguments: &[&str]) -> bool {
 #[derive(Debug)]
 struct Step {
     keys: Vec<String>,
+    /// The step's `if:`, or the empty string when it has none.
+    condition: String,
     run: String,
 }
 
 #[derive(Debug)]
 struct Job {
     keys: Vec<String>,
+    /// The job's `if:`, or the empty string when it has none.
+    condition: String,
     steps: Vec<Step>,
 }
 
@@ -433,6 +437,7 @@ fn parse_workflow(text: &str) -> Workflow {
                 .flatten()
                 .map(|step| Step {
                     keys: keys_of(step),
+                    condition: condition_of(step),
                     // A `run:` block of any style -- `|`, `|-`, `|+`,
                     // `>`, `>-`, `>+`, `|2`, `>2-` -- arrives as one
                     // string with the block folded per its own rules,
@@ -448,6 +453,7 @@ fn parse_workflow(text: &str) -> Workflow {
                 .collect();
             jobs.push(Job {
                 keys: keys_of(body),
+                condition: condition_of(body),
                 steps,
             });
         }
@@ -559,6 +565,51 @@ fn carries_a_non_gating_key(keys: &[String]) -> bool {
     keys.iter().any(|k| NON_GATING_KEYS.contains(&k.as_str()))
 }
 
+/// The draft guard every job carries: true on every event but a draft pull
+/// request's own push, which is not a change being judged. It decides
+/// whether a runner is allocated, not whether the result is read.
+const DRAFT_GUARD: &str = "github.event_name != 'pull_request' || !github.event.pull_request.draft";
+
+/// A job's or step's `if:` as text, or the empty string when it has none.
+///
+/// A bare `false` is YAML's boolean rather than a string, and a `false`
+/// the reader mistook for "no condition" would let a disabled step count
+/// as gating.
+fn condition_of(node: &Yaml) -> String {
+    match field(node, "if") {
+        Some(condition) => condition.as_str().map(str::to_string).unwrap_or_else(|| {
+            condition
+                .as_bool()
+                .map(|b| b.to_string())
+                .unwrap_or_default()
+        }),
+        None => String::new(),
+    }
+}
+
+/// `condition` with the draft guard in front taken off. Every job writes
+/// it that way: `scripts/check-ready-ci-gate.sh` strips the same text back
+/// off before handing the file to rust-fs-core's checker.
+fn without_draft_guard(condition: &str) -> &str {
+    if condition == DRAFT_GUARD {
+        return "";
+    }
+    let prefix = format!("({DRAFT_GUARD}) && (");
+    condition
+        .strip_prefix(prefix.as_str())
+        .and_then(|c| c.strip_suffix(')'))
+        .unwrap_or(condition)
+}
+
+/// Whether a job's or step's result is still read when a pull request is
+/// judged: no `continue-on-error`, and no `if:` but the draft guard.
+fn gates(keys: &[String], condition: &str) -> bool {
+    !keys
+        .iter()
+        .any(|k| k != "if" && NON_GATING_KEYS.contains(&k.as_str()))
+        && without_draft_guard(condition).is_empty()
+}
+
 /// Walk a workflow's steps and collect what `select` finds in each
 /// `run:`.
 ///
@@ -582,11 +633,11 @@ fn scan_steps(workflow: &str, gating: bool, select: &dyn Fn(&str) -> Vec<String>
     }
     let mut out = Vec::new();
     for job in &wf.jobs {
-        if gating && carries_a_non_gating_key(&job.keys) {
+        if gating && !gates(&job.keys, &job.condition) {
             continue;
         }
         for step in &job.steps {
-            if gating && carries_a_non_gating_key(&step.keys) {
+            if gating && !gates(&step.keys, &step.condition) {
                 continue;
             }
             out.extend(select(&step.run));
@@ -944,9 +995,11 @@ fn is_artifact_step(step: &Yaml, action: &str, artifact: &str) -> bool {
 /// job: the structure below is only the gate if all of it runs and all
 /// of its failures count.
 fn assert_unconditional(job: &Yaml, name: &str, workflow: &str) {
+    let condition = condition_of(job);
     assert!(
-        !carries_a_non_gating_key(&keys_of(job)),
-        "{workflow} jobs.{name} must not be conditional or allowed to fail"
+        gates(&keys_of(job), &condition),
+        "{workflow} jobs.{name} must not be conditional or allowed to fail, and it may \
+         carry only the draft guard, not `if: {condition}`"
     );
     assert_steps_unconditional(job, name, workflow);
 }
@@ -974,12 +1027,15 @@ fn assert_unconditional_or_skipped_for_documentation(job: &Yaml, name: &str, wor
             .chain(skips.iter().map(|c| c.to_string()))
             .chain(skips.iter().map(|c| format!("{c} && {REUSE}")))
             .collect();
+        // The draft guard is in front of that condition, and is not one of
+        // these: it decides whether a runner is allocated, not whether the
+        // job is skipped for a change.
+        let condition = without_draft_guard(condition.as_str().unwrap_or(""));
         assert!(
-            condition
-                .as_str()
-                .is_some_and(|c| allowed.iter().any(|a| a == c)),
+            allowed.iter().any(|a| a == condition),
             "{workflow} jobs.{name} may be skipped only for a change to documentation alone, \
-             or on a push to main that reuses the merge queue's run; it carries `if: {condition:?}`"
+             or on a push to main that reuses the merge queue's run; it carries \
+             `if: {condition}`"
         );
         assert!(
             needs_of(job).iter().any(|n| n == "changes"),
@@ -1282,7 +1338,9 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     // Unit runs for every change, documentation too; it is skipped only on a
     // push to main whose tree a green merge queue run already tested.
     assert_eq!(
-        field(unit, "if").and_then(Yaml::as_str),
+        field(unit, "if")
+            .and_then(Yaml::as_str)
+            .map(without_draft_guard),
         Some("needs.changes.outputs.reuse != 'true'"),
         "ci.yml jobs.unit may be skipped only when the merge queue already passed this tree"
     );
@@ -1547,7 +1605,7 @@ fn cross_validation_paths(
     let mut paths = Vec::new();
     for (name, body) in jobs.iter() {
         let Some(name) = name.as_str() else { continue };
-        if carries_a_non_gating_key(&keys_of(body)) {
+        if !gates(&keys_of(body), &condition_of(body)) {
             continue;
         }
         let steps = field(body, "steps")
@@ -1555,7 +1613,7 @@ fn cross_validation_paths(
             .map(Vec::as_slice)
             .unwrap_or_default();
         for (at, step) in steps.iter().enumerate() {
-            if carries_a_non_gating_key(&keys_of(step)) {
+            if !gates(&keys_of(step), &condition_of(step)) {
                 continue;
             }
             for task in chore_invocations(run_of(step)) {
