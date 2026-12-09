@@ -21,17 +21,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      # WHAT THIS JOB HELD, memory and disk: the sampler outlives every
-      # step, and the report at the end stops it.
-      - name: Sample the memory the job holds
-        run: scripts/job-memory.sh start
-      - name: Report what the job held
-        if: ${{ !cancelled() }}
-        run: bash scripts/report-peak-memory.sh
-      - uses: actions/checkout@v5
+      # A JOB HOLDING A WRITE TOKEN RUNS ONLY CODE FIXED BY COMMIT, so the
+      # checkout is pinned by SHA (its tag is in the comment beside it) and
+      # leaves no token in .git/config for a later step to read.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
+      # WHAT THIS JOB HELD, memory and disk: the sampler outlives every
+      # step, and the report at the end stops it. It starts after the
+      # checkout, which is what provides the script.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Move latest to the highest stable release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,3 +55,6 @@ jobs:
           git push --force origin refs/tags/latest ||
               { git push origin :refs/tags/latest && git push origin refs/tags/latest; }
           echo "latest now points at $newest ($want), was ${have:-nothing}"
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
