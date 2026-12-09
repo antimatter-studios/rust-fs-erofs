@@ -279,7 +279,7 @@ vars:
   # v0.3.14 supplies the shared bounded single-file export transfer.
   # v0.3.15 supplies the shared tree transfer: TreeSource, TreeMetadata
   # and export_tree, with links and times preserved (#231).
-  FS_CORE_REF: v0.5.1
+  FS_CORE_REF: v0.5.2
   # What `chore siblings` checks out, for its scripts: rust-fs-core #557. A
   # passing tier up to 10% over its output budget warns, and more than 10% over
   # fails. A commit until a release holds it; then FS_CORE_REF again.
