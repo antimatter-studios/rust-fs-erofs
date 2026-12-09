@@ -29,7 +29,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CHORE_VERSION: "0.11.0"
   FLTH_SHARED_MEMORY: 2G
 
 jobs:
@@ -98,8 +97,8 @@ jobs:
         if: steps.whole.outputs.good != 'true'
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        if: steps.whole.outputs.good != 'true'
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: steps.whole.outputs.good != 'true' && runner.os != 'Windows'
       - name: chore siblings
         if: steps.whole.outputs.good != 'true'
         run: chore siblings

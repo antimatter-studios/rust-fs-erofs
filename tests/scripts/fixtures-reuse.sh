@@ -85,7 +85,9 @@ assert by["Fixtures built before"]["with"]["key"] == key
 assert "restore-keys" not in by["Fixtures built before"]["with"], "only the exact key may be used again"
 assert by["Keep them for the other attempts and branches"]["with"]["key"] == key
 build = [s for s in ci if s.get("name") in ("Install chore", "chore siblings", "chore fixtures", "Pack the fixtures")]
-assert len(build) == 4 and all(s["if"] == "steps.whole.outputs.good != 'true'" for s in build)
+guard = "steps.whole.outputs.good != 'true'"
+assert len(build) == 4 and all(s["if"].startswith(guard) for s in build)
+assert all(s["if"] == guard for s in build if s.get("name") != "Install chore"), "only the install takes the action's Windows guard"
 assert "fixtures-pack.sh unpack" in by["They are whole"]["run"]
 doc = yaml.safe_load(open(f"{root}/.github/workflows/fixtures-main.yml"))
 on = doc.get("on", doc.get(True))
@@ -97,7 +99,7 @@ assert jobs["fixtures"]["timeout-minutes"] == whole_ci["jobs"]["fixtures"]["time
 assert jobs["fixtures"]["if"] == "github.ref == 'refs/heads/main'"
 for name, value in doc["env"].items():
     assert whole_ci["env"].get(name) == value, name
-assert {"FLTH_SHARED_MEMORY", "CHORE_VERSION"} <= set(doc["env"])
+assert "FLTH_SHARED_MEMORY" in doc["env"]
 assert jobs["gate"]["steps"][0]["run"] == whole_ci["jobs"]["fixtures-gate"]["steps"][0]["run"]
 assert "gh cache delete " + key in by["They are whole"]["run"]
 for part in ("test-disks/build-fixtures.sh", "test-disks/guest-build-images.sh", "test-disks/sparse-copy.sh",

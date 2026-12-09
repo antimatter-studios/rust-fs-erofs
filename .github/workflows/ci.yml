@@ -128,7 +128,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CHORE_VERSION: "0.11.0"
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
   FLTH_SHARED_MEMORY: 2G
   # Declare conditional jobs to core's static ci-gate contract. This permits
@@ -187,7 +186,8 @@ jobs:
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Classify the change
@@ -292,10 +292,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        # Pinned (CHORE_VERSION) and checked against the release's
-        # checksums: the siblings, the tools and the tests all come
-        # through it.
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         # rust-fs-core (whose scripts run in place) and fs-linux-test-harness, at
         # the refs pinned in chores.yml.
@@ -464,8 +462,8 @@ jobs:
         if: steps.whole.outputs.good != 'true'
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        if: steps.whole.outputs.good != 'true'
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: steps.whole.outputs.good != 'true' && runner.os != 'Windows'
       - name: chore siblings
         if: steps.whole.outputs.good != 'true'
         run: chore siblings
@@ -542,7 +540,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Install Rust
@@ -668,7 +667,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Install Rust
@@ -771,7 +771,8 @@ jobs:
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Upstream virtiofsd 1.14.0
@@ -1064,7 +1065,8 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Install Rust
