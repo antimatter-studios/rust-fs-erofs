@@ -9,6 +9,136 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-09
+
+### Added
+- **`chore prove` runs every Linux task CI runs.** It runs them in order,
+  keeps going after a failure, and ends with a verdict naming each task and
+  its log. A script test fails when a Linux CI command has no task in it.
+- **`mkfs.erofs` compresses.** `-z lz4`, `-z lz4hc` and `-z lz4hc,LEVEL`,
+  spelled as erofs-utils spells them, compress regular files.
+- **`mkfs.erofs` writes links and special files.** Symlinks, FIFOs, sockets
+  and device nodes are written as what they are, and the names of a
+  hardlinked file as one inode with that many links, where before they were
+  left out or copied. The report counts them (`symlinks`, `special_files`,
+  `hard_links`) and names the compressor (`compression`).
+- **`primitives::walk_data` maps a file's bytes to where they are stored,
+  as far as its map can be followed (#319).** It reads every layout --
+  `FLAT_PLAIN`, `FLAT_INLINE`, `CHUNK_BASED` and both compressed ones --
+  and returns `DataExtent`s: bytes stored as is on a device, an inline
+  run in the metadata area, a declared hole, a pcluster with its codec
+  and the file bytes it decodes to, or a fragment of the packed inode. A
+  map that cannot be followed, or that points past the source's end, ends
+  the walk as `WalkEnd::Broken` with a finding, keeping the extents
+  before it; nothing after it is invented.
+- **`primitives::inspect_dir_block` and `inspect_directory` read a
+  directory of an image that may be damaged, block by block (#318).** Every
+  entry whose header and name are sound is kept when others in its block
+  are not, and each fault is a `Finding` at its byte offset: a first name
+  offset that places no entry array, a name outside its block or
+  overlapping the one before, an empty name or one holding a NUL or `/`,
+  a NID past the source's end, and names out of byte order. A block that
+  cannot be read is a finding and the next block is read.
+- **`primitives::scan_inodes` finds candidate inodes by scanning the
+  metadata area, with or without the superblock (#322).** Every 32-byte
+  slot in a NID range that decodes with no findings and has a link is
+  handed to a sink as `InodeEvidence`; the sink can stop the scan, and
+  the `ScanReport` says where to resume and which stretches of the
+  source could not be read. With the superblock destroyed, a
+  `Geometry::hypothesis` with the metadata area at block 0 finds every
+  inode at its byte offset / 32.
+- **`primitives::inspect_inode` reads the inode at a NID of an image that
+  may be damaged (#317).** It never fails: it returns the bytes read, the
+  inode decoded field by field when its format word names a data layout,
+  and a `Finding` for each thing wrong -- a source too short, an unknown
+  data layout, a mode with no file type, an empty directory, a symlink
+  target longer than a block, an inline tail that crosses a block, data blocks past the source's end -- with the byte offset
+  it is about.
+- **`primitives::read_extent` reads the file bytes one extent of a walk
+  holds, without trusting anything beyond it (#320).** Bytes stored as is
+  are copied, a hole is zeros, a pcluster is read and decompressed whole
+  (with the decoders `Filesystem` uses; interlaced and deduplicated pclusters
+  included) and the extent's part returned, and a fragment is read through
+  the packed inode's own walk. What cannot be read or does not decode is
+  an error naming the source range: those bytes are missing, never zeros.
+- `ExtentSource::Pcluster` says whether a pcluster is shared as a prefix
+  (`partial`) and whether a stored one is interlaced.
+- **`primitives::inspect_superblock` reads the superblock of an image that
+  may be damaged (#316),** the first of the damage-tolerant primitives
+  docs/three-layer-api.md plans. It never fails: it returns the bytes read,
+  every field as stored, whether the checksum matched, and a `Finding` for
+  each thing wrong -- a short source, the magic, the block size, the
+  checksum, unknown incompat bits, an image longer than its source, a
+  metadata area or root inode past the source's end -- with the byte
+  offset it is about. `Geometry` is where the image's structures are,
+  stated by the superblock or supplied as a hypothesis when it is
+  destroyed, since EROFS keeps no backup.
+- **`Superblock::decode`** returns every field of a 128-byte superblock as
+  stored, checked for nothing; `Superblock::parse` is it plus the checks.
+- **`primitives::inspect_xattrs` reads an inode's extended attributes in
+  an image that may be damaged, keeping every one that decodes (#321).**
+  Inline entries are read in order up to the first that does not fit,
+  and each shared entry on its own, so one bad shared entry or shared id
+  costs only itself; each fault is a `Finding` at its byte offset.
+- **Read benchmarks are published with the feature catalog,** showing EROFS read
+  throughput with 95% confidence intervals for each compression setting.
+- **The three driver API layers of rust-fs-core 0.5 (`fs_core::layers`)
+  (#323).** `layers::ErofsVolume` is `VolumeAPI` and `OpenVolume` (open
+  strictly, or for salvage, which never fails), `PrimitiveAPI` and
+  `FileAPI`; `layers::ErofsSalvage` is the `SalvageAdapter`, missing only
+  `DeletedCandidates` and `DeletedExtents`, which a read-only format has
+  no use for. Candidates are inode slots (detail: the NID); a walk lists
+  the file's runs in file order, holes left as gaps, with compressed data
+  as encoded pclusters that `read_encoded` decompresses; the tree comes
+  from every directory candidate's entries, with each entry's raw name;
+  damage is
+  every finding of `primitives`, from the superblock down through what
+  the root reaches. `ErofsSalvage::from_hypothesis` takes a caller's
+  geometry when the superblock is gone.
+- `primitives::scan_inodes` keeps a damaged inode as a candidate, and
+  requires the format's reserved bits and fields to be zero.
+- **`fs.erofs write` accepts `--atomic`** and, like every write, refuses it
+  with the EROFS read-only error (exit 3).
+- **An unchanged file is taken from another image as it is stored (#386).**
+  Building from an image with the same block size reuses the file's stored
+  blocks or LZ4 pclusters instead of compressing it again. The builder
+  validates the LZ4 data and writes it without recompressing. Flat files
+  stay uncompressed.
+
+### Changed
+- rust-fs-core is a version range (`"0"`) instead of an exact pin, with its `layers` feature. This release is built and tested against 0.5.2.
+
+### Fixed
+- `mkfs.erofs` streams source files and image output on disk, so large builds no longer require enough memory for the full image.
+- Read and export files from EROFS images with 512-byte blocks and 16 KiB compressed clusters. All-hole files in legacy LZ4 images now read as zeros for their full length.
+- **A name in an intact block of a directory is found when another of the
+  directory's blocks is damaged, as Linux finds it (#315).**
+  `Filesystem::lookup` now bisects on each block's first name, the way the
+  kernel's `erofs_find_target_block` does, and reads only the blocks the
+  search touches. It used to read and validate every block, so one
+  destroyed block lost every name in the directory, where the kernel loses
+  only the names in that block. Every block the search reads is still
+  validated whole.
+- **`fs.erofs read -o`, `xattr -o` and `export` no longer write over the image they read.** A destination that is the image, under its own name, through a symlink or hard link, or by another spelling of its path, is refused with exit 1 before anything is created. `-o` creates `FILE.partial` exclusively and stops when that name is taken, so a file, symlink or hard link already there is no longer emptied.
+- **`fs.erofs read -o`, `xattr -o` and `export` also refuse a destination that is a hard link to the image on Windows, and a named pipe, socket or device node anywhere.** On Windows a destination was compared with the image by its spelling, which a hard link does not share; it is now compared by the file. A FIFO, socket or device node as the destination was replaced by the rename that publishes the output; it is now refused before anything is created, with exit 1 ("not a regular file").
+- **A compressed file that ends inside a block ends its index with a head
+  there, so Linux 5.10 reads its last pcluster (#385).** `BuildOptions::compression` left the last lcluster of such a
+  file a NONHEAD of its last pcluster. A Linux 5.10 kernel then
+  decompresses that pcluster to the end of the block the file ends in,
+  which is more than its data holds, and the read fails with EIO. The
+  index now ends with a PLAIN head at the end of the file, as `mkfs.erofs`
+  writes it. An image whose pclusters are bigger than one block, as the
+  library's default LZ4HC setting writes, still needs Linux 5.13 or later;
+  a 5.10 kernel reads only images with one-block pclusters.
+- **Recursive export works on Windows.** `fs.erofs export --recursive` looked
+  each entry up under a path joined with `\`, so every entry but an empty
+  file failed as not found (#307).
+
+### Thanks to outside contributors
+
+Thank you to the people outside the project for their work on these pull requests:
+- @cyberphantom52: #384 (continuing #340), #385 (continuing #309), #386 (continuing #310)
+
 ## [0.6.0] — 2026-11-11
 
 ### Added
@@ -638,6 +768,7 @@ pull request; a release gathers them into a section here.
 
 - Package renamed to `am-fs-erofs`; the lib name stays `fs_erofs`.
 
+[0.7.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.4.1...v0.5.0

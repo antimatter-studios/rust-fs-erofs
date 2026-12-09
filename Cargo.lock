@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "rust-fs-erofs"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-lz4-flex",
  "clap",
