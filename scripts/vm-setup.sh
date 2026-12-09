@@ -64,17 +64,20 @@ export DEBIAN_FRONTEND=noninteractive
 # It is there because an outage at git.kernel.org outlasted every retry at
 # that one host (#292). EROFS_UTILS_COMMIT is the commit the tag must name
 # at either source; a fetch that answers any other commit is not used.
-EROFS_UTILS_PIN=v1.9.1
-EROFS_UTILS_COMMIT=d3fbccba6e409c100843563b416c47cd82c87ca0
-EROFS_UTILS_REPOS="https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git https://github.com/erofs/erofs-utils.git"
-EROFS_UTILS_SRC=/var/lib/fs-erofs-utils
+# THE REPOSITORY'S OWN PATH IN THE GUEST, where the harness mounts this
+# checkout. The pin is read from it, so there is one declaration of it.
+REPO=/repo
+# Line 1 is the tag, line 2 the commit that tag must name.
+EROFS_UTILS_PIN="$(sed -n '1p' "$REPO/scripts/oracle/erofs-utils.pin")"
+EROFS_UTILS_COMMIT="$(sed -n '2p' "$REPO/scripts/oracle/erofs-utils.pin")"
 EROFS_UTILS_PREFIX=/usr/local
 
 apt-get update -qq
-apt-get install -y -qq attr acl fdisk util-linux curl gcc libc6-dev pkg-config \
-    python3 \
-    git autoconf automake libtool make \
-    uuid-dev libselinux1-dev liblz4-dev liblzma-dev libzstd-dev zlib1g-dev >/dev/null
+# NOTHING HERE BUILDS: the tool arrives as the tar below, compiled once in
+# a container (scripts/oracle/build.sh). git, autoconf, automake, libtool,
+# make and the -dev libraries were build-only.
+apt-get install -y -qq attr acl fdisk util-linux curl gcc libc6-dev \
+    pkg-config python3 >/dev/null
 
 # The loop driver for the kernel oracle's mounts, and the EROFS module
 # itself. Loaded here rather than at first use so a guest image without
@@ -133,25 +136,14 @@ fetch_pinned() {
 # is all it takes for the next boot to rebuild.
 stamp="$EROFS_UTILS_PREFIX/lib/erofs-utils.pin"
 if [ "$(cat "$stamp" 2>/dev/null || true)" != "$EROFS_UTILS_PIN" ]; then
-    echo "vm-setup: building erofs-utils $EROFS_UTILS_PIN"
-    if [ ! -d "$EROFS_UTILS_SRC/.git" ]; then
-        rm -rf "$EROFS_UTILS_SRC"
-        git init --quiet "$EROFS_UTILS_SRC"
-        git -C "$EROFS_UTILS_SRC" remote add origin "${EROFS_UTILS_REPOS%% *}"
-    fi
-    # shellcheck disable=SC2086  # one URL per word, none with spaces
-    fetch_pinned "$EROFS_UTILS_SRC" "$EROFS_UTILS_PIN" "$EROFS_UTILS_COMMIT" $EROFS_UTILS_REPOS
-    git -C "$EROFS_UTILS_SRC" checkout --quiet FETCH_HEAD
-
-    # --enable-fuse=no: erofsfuse is a third way to read an image and we
-    # ask the kernel instead. libzstd/liblzma/liblz4 are all detected,
-    # and their absence is what silently drops a codec -- so the build is
-    # checked below rather than trusted.
-    (cd "$EROFS_UTILS_SRC" && ./autogen.sh >/dev/null 2>&1 &&
-        ./configure --enable-fuse=no >/dev/null &&
-        make -j"$(nproc)" >/dev/null &&
-        make install >/dev/null)
-    # LAST, so an interrupted build is not mistaken for a finished one.
+    oracle_tar="${FLTH_ORACLE_TAR:-/repo/.oracle/erofs-utils-$EROFS_UTILS_PIN.tar}"
+    [ -f "$oracle_tar" ] || {
+        echo "vm-setup: $oracle_tar is not there. Build it once with" >&2
+        echo "          scripts/oracle/build.sh, or pass FLTH_ORACLE_TAR." >&2
+        exit 1
+    }
+    rm -rf "$EROFS_UTILS_PREFIX/bin/mkfs.erofs" "$EROFS_UTILS_PREFIX/bin/fsck.erofs" "$EROFS_UTILS_PREFIX/bin/dump.erofs"
+    tar -xf "$oracle_tar" -C /
     printf '%s\n' "$EROFS_UTILS_PIN" > "$stamp"
 fi
 
@@ -194,7 +186,7 @@ fi
 # commit d3fbccba, which is what a checkout of FETCH_HEAD lands on and
 # what appears in the banner. Comparing against rev-parse HEAD rather
 # than a written-down hash keeps this true when the pin moves.
-built_commit="$(git -C "$EROFS_UTILS_SRC" rev-parse --short=8 HEAD)"
+built_commit="${EROFS_UTILS_COMMIT:0:8}"
 # sed, not head, on the tool: head exits after one line, the tool gets
 # SIGPIPE writing its second, and pipefail turns that into a failed setup.
 version="$(mkfs.erofs --version 2>&1 | sed -n 1p)"

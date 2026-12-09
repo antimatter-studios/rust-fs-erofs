@@ -1,0 +1,55 @@
+# erofs-utils at the pinned tag, built once in a container instead of in the
+# guest.
+#
+# The guest is Debian 12 and so is this build, so the binaries it installs run
+# there unchanged: no chroot, and the tree is the one prefix.
+#
+# What it removes from the guest: git, autoconf, automake, libtool, make,
+# uuid-dev, libselinux1-dev, liblz4-dev, liblzma-dev, libzstd-dev and
+# zlib1g-dev, and the build itself.
+
+ARG tag=v1.9.1
+ARG commit=d3fbccba6e409c100843563b416c47cd82c87ca0
+ARG JOBS=4
+
+FROM debian:bookworm AS build
+ENV DEBIAN_FRONTEND=noninteractive
+ARG tag
+ARG commit
+ARG JOBS
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        attr acl fdisk util-linux curl gcc libc6-dev pkg-config python3 \
+        git autoconf automake libtool make \
+        uuid-dev libselinux1-dev liblz4-dev liblzma-dev libzstd-dev zlib1g-dev \
+        ca-certificates >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+# THE TAG MUST NAME THE PINNED COMMIT. A moving tag is fetched and checked
+# against the commit, so a tag that moved is refused here rather than built.
+#
+# FETCHED BY REF, NOT BY TAG: `git fetch origin tag v1.9.1` creates a local
+# refs/tags/v1.9.1, and erofs-utils' version script then sees HEAD at an
+# exact tag and prints "1.9". The guest's build fetched the tag by name,
+# which leaves no local tag, so the tool it ran printed
+# "1.9-gd3fbccba" and scripts/vm-setup.sh requires that commit. The
+# refspec keeps the commit check and drops the local tag.
+RUN set -eu; \
+    git init --quiet /src; \
+    cd /src; \
+    git remote add origin https://github.com/erofs/erofs-utils.git; \
+    git fetch --quiet --depth 1 origin "refs/tags/$tag"; \
+    git checkout --quiet FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "$commit" || { \
+        echo "the tag $tag is $(git rev-parse HEAD), not $commit" >&2; \
+        exit 1; \
+    }
+# --enable-fuse=no: erofsfuse is a third way to read an image and the kernel
+# is asked instead. libzstd/liblzma/liblz4 are all detected, and their absence
+# is what silently drops a codec, so the image runs the tool at the end and
+# names the codecs it found.
+RUN cd /src \
+    && ./autogen.sh >/dev/null 2>&1 \
+    && ./configure --prefix=/out/usr/local --enable-fuse=no >/dev/null \
+    && make -j"$JOBS" >/dev/null \
+    && make install >/dev/null
+RUN /out/usr/local/bin/mkfs.erofs -V
+LABEL oracle.version="${tag}"
