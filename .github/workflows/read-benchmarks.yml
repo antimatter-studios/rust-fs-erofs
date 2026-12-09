@@ -2,7 +2,7 @@ name: EROFS read benchmarks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main]
     paths:
       - ".github/workflows/read-benchmarks.yml"
