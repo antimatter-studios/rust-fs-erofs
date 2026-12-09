@@ -479,6 +479,9 @@ tasks:
     cmds: ['scripts/tools.sh']
 
   fixtures:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: Build every test-disks/erofs-*.img fixture (mkfs.erofs-made, in the fs-linux-test-harness VM)
     # Up to date while the recipe is unchanged and every image exists;
     # --force rebuilds. The build's use of the shared guest ends
@@ -578,6 +581,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored images 3'
 
   test:oracle:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'erofs-utils and this crate read each other — every tool call made inside the harness VM'
     # --show-output keeps what each passing oracle test checked (the
     # `[oracle vm]` lines: every tool invocation and its verdict), so a
@@ -602,6 +608,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 90'
 
   test:kernel:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The driver writes, THE KERNEL reads back: our images loop-mounted by Linux in the guest'
     # The gap fsck.erofs cannot close: it reads the format from the same
     # specification this crate does, and Linux is the thing the images
@@ -684,6 +693,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored android 1'
 
   test:vm:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The whole suite, compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
     # LOCAL, AND NOT A CI JOB. Every test it runs already runs in CI's own
     # jobs, so a CI run of it repeated them; a developer on a Mac runs it
@@ -746,6 +758,9 @@ tasks:
         bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 531
 
   guest-smoke:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The guest boots, and its tooling answers (the path the oracle and kernel tiers run in)'
     # NOT THE SUITE, AND THE ONLY THING CI RUNS IN THE GUEST. Every test
     # `chore test:vm` would run already runs in CI's own jobs, so a
@@ -760,6 +775,9 @@ tasks:
     cmds: ['scripts/guest-smoke.sh']
 
   test:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Everything, exactly as CI runs it — natively on Linux, inside the VM anywhere else'
     # WE RUN THE LINUX TESTS ON LINUX. This host is Linux, so they run
     # here; on a Mac there is no EROFS, no loop mount and no erofs-utils
@@ -783,6 +801,9 @@ tasks:
         "{{.CHORE_EXE}}" test:native
 
   test:native:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The suite on this (Linux) host: unit (debug), the fixtures, the oracles, the kernel oracles, the fixture readers (release), the scripts'
     # Checks for the host tools and the fixtures FIRST and fails naming
     # the task that provides them, rather than letting several hundred

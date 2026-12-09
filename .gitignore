@@ -56,3 +56,4 @@ tests/fixtures/*.zip
 # put `[patch.crates-io] rust-fs-core = { path = "../rust-fs-core" }` here
 # (or in fuzz/.cargo/config.toml). Unanchored so the fuzz crate's is covered.
 .cargo/config.toml
+.oracle/
