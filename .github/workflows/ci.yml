@@ -268,12 +268,13 @@ jobs:
   # versions, so the agent reads the log and runs cargo update.
   are-dependency-updated-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: antimatter-vps-gate
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      runner: ${{ steps.pick.outputs.runner || 'ubuntu-24.04' }}
     steps:
       - id: pick
+        if: ${{ !github.event.pull_request.head.repo.fork }}
         run: runner-gate pick linux-x64
 
   are-dependency-updated:
@@ -297,9 +298,12 @@ jobs:
           toolchain: 1.95.0
       - name: Every dependency is the newest published release
         run: bash scripts/check-dependencies.sh
-      - name: Report what the job held
+      - name: Report the disk the job read and wrote
         if: ${{ !cancelled() }}
         run: bash scripts/report-peak-memory.sh
+      - name: Report what the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   unit-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
