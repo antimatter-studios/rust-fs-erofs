@@ -328,6 +328,13 @@ jobs:
         # no VM, so they run here, once per run, and not again in the
         # jobs that set those up.
         run: chore lint
+      # THE LOCKFILE IS THE ONLY PLACE A VERSION IS WRITTEN: a dependency
+      # is a range, so nothing else records which release the tests ran
+      # against, and it can go stale without a test noticing. This fails,
+      # naming the crate and both versions, when Cargo.lock is behind a
+      # published release.
+      - name: Dependencies are the newest published release
+        run: bash scripts/check-dependencies.sh
       - name: chore test:unit
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
