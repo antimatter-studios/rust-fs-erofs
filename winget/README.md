@@ -31,14 +31,30 @@ version and manifest version.
 
 1. Tag the release. `release.yml` attaches
    `rust-fs-erofs-<X.Y.Z>-windows-{x86_64,arm64}.zip` and attests them.
-2. Copy the newest `v<X.Y.Z>/` to the new tag. Update `PackageVersion`,
-   `ReleaseDate`, the URLs and the hashes. The hashes are the release
-   asset digests:
-   `gh release view v<X.Y.Z> --json assets -q '.assets[]|[.name,.digest]|@tsv'`
-3. Validate on Windows: `winget validate --manifest .\winget\v<X.Y.Z>\`
-4. Copy the three files into a fork of winget-pkgs and open a pull
-   request there.
+2. Write the directory from the published release:
+   `scripts/winget-manifests.sh <X.Y.Z>`. It copies the newest `v<X.Y.Z>/`,
+   sets `PackageVersion`, `ReleaseDate` and the URLs, and takes each
+   `InstallerSha256` from the release asset digests. It refuses while the
+   release or either zip is missing, so no placeholder hash is committed.
+   Run `cargo test --test integration winget` and commit the directory.
 
-The first submission is made by hand. Later versions are submitted by the
-`winget` job in `release.yml`, from the fork the organisation's `WINGET_TOKEN`
-secret can push to, so these steps apply only to that first version.
+Later versions are submitted by the `winget` job in `release.yml`, with
+`wingetcreate update`, from the fork the organisation's `WINGET_TOKEN`
+secret can push to. That command fails until winget-pkgs holds the package
+at all (#281), so the first version is submitted by hand.
+
+## The first submission (#281)
+
+The package is not in winget-pkgs yet. The first version to register is
+0.7.0. Once `winget/v0.7.0/` is on `main` (step 2 above), the owner runs,
+on Windows, from a checkout of `main`:
+
+```powershell
+winget validate --manifest .\winget\v0.7.0\
+wingetcreate submit --token <a GitHub token for the org's winget-pkgs fork> .\winget\v0.7.0\
+```
+
+`wingetcreate submit` opens the pull request in microsoft/winget-pkgs from
+that fork, as was done for AntimatterStudios.ext4-win-driver
+(microsoft/winget-pkgs#371874). When it merges, every later release's
+`winget` job submits by itself.
