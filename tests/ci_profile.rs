@@ -2160,7 +2160,7 @@ fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
     let text = read_or_panic(&path);
     let document = load_document(&text, &path);
 
-    let gate = job(&document, "gate", &path);
+    let gate = job(&document, "ci", &path);
     assert_eq!(
         field(gate, "uses").and_then(Yaml::as_str),
         Some("./.github/workflows/ci.yml"),
@@ -2185,7 +2185,7 @@ fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
             .flatten()
         {
             let run = run_of(step);
-            if name == "gate" {
+            if name == "ci" {
                 continue;
             }
             assert!(
@@ -2227,7 +2227,7 @@ fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
         assert!(
             needs_of(job(&document, shipping, &path))
                 .iter()
-                .any(|n| n == "gate"),
+                .any(|n| n == "ci"),
             "release jobs.{shipping} must need jobs.gate: nothing ships untested"
         );
     }

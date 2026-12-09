@@ -262,7 +262,7 @@ fn the_reader_discriminates() {
     // The call to core's release-cli holds the grants it passes on; any
     // other called workflow holding one is still refused.
     let cli = format!(
-        "{good}\x20 cli:\n    needs: [gate, publish]\n\
+        "{good}\x20 cli:\n    needs: [ci, publish]\n\
          \x20   permissions:\n      id-token: write\n\
          \x20   uses: {CORE_RELEASE_CLI}{sha}\n"
     );
@@ -387,7 +387,7 @@ fn release_cli_gaps(yaml: &str, core_ref: &str, toolchain: &str) -> Vec<String> 
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        for need in ["gate", "publish"] {
+        for need in ["ci", "publish"] {
             if !needs.iter().any(|n| n == need) {
                 gaps.push(format!("job {name} does not need job {need}"));
             }
@@ -492,8 +492,8 @@ fn the_release_cli_reader_discriminates() {
     let good = format!(
         "permissions:\n  contents: read\n\
          jobs:\n  test:\n    steps:\n      - run: chore test\n\
-         \x20 publish:\n    needs: gate\n    steps:\n      - run: cargo publish\n\
-         \x20 cli:\n    needs: [gate, publish]\n\
+         \x20 publish:\n    needs: ci\n    steps:\n      - run: cargo publish\n\
+         \x20 cli:\n    needs: [ci, publish]\n\
          \x20   permissions:\n      contents: write\n      id-token: write\n      attestations: write\n\
          \x20   uses: {CORE_RELEASE_CLI}{sha} # v0.2.23\n\
          \x20   with:\n      core-ref: v0.2.23\n      toolchain: 1.95.0\n      windows: true\n"
@@ -509,12 +509,12 @@ fn the_release_cli_reader_discriminates() {
     };
     expect(good.replace(sha, "v0.2.23"), "pin a full commit SHA");
     expect(
-        good.replace("needs: [gate, publish]", "needs: [gate]"),
+        good.replace("needs: [ci, publish]", "needs: [ci]"),
         "does not need job publish",
     );
     expect(
-        good.replace("needs: [gate, publish]", "needs: publish"),
-        "does not need job gate",
+        good.replace("needs: [ci, publish]", "needs: publish"),
+        "does not need job ci",
     );
     for grant in GRANTS {
         expect(

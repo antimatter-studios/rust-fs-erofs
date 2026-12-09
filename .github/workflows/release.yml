@@ -53,8 +53,8 @@ jobs:
   # logs, all of it maintained twice and free to drift. On a tag the tree
   # has already passed on main, so the re-test is the one definition:
   # ci.yml, at the tag's commit.
-  gate:
-    name: branch gate
+  ci:
+    name: branch CI
     needs: verify-tag
     uses: ./.github/workflows/ci.yml
 
@@ -85,7 +85,7 @@ jobs:
   # rust-toolchain.toml's channel; tests/release_attestation.rs fails when
   # either disagrees, or when the call is not pinned by commit SHA.
   cli:
-    needs: [gate, publish]
+    needs: [ci, publish]
     permissions:
       contents: write
       id-token: write
@@ -138,7 +138,7 @@ jobs:
             --submit --token $env:WINGET_TOKEN
 
   publish-gate:
-    needs: gate
+    needs: ci
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -149,7 +149,7 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: [gate, publish-gate]
+    needs: [ci, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     # The only job with any write grant, because it is the only one that
