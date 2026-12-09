@@ -359,8 +359,12 @@ tasks:
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
         --not-covered "cli-windows-x86_64: Windows x86_64 release build and installation"
         --not-covered "cli-windows-arm64: Windows arm64 release build and installation"
-        test:unit test:unit-scripts check:package fixtures tools lint test:images test
+        dependencies test:unit test:unit-scripts check:package fixtures tools lint test:images test
         test:scripts test:vm guest-smoke test:staged-cli check:cli-package check:semver test:stateless bench:lz4hc
+
+  dependencies:
+    desc: Fail when Cargo.lock is behind a published release of a dependency, naming each one
+    cmds: ['bash scripts/check-dependencies.sh']
 
   test:unit-scripts:
     desc: Run the script guards from the CI unit job before fixtures

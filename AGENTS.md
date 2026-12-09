@@ -351,15 +351,20 @@ Two things about the local build, because they cost time otherwise: erofs-utils
 1.9.1 is built without root, and it **defaults to 16K pages** — pass `-b4096`
 where a 4 KiB block is meant. A missing tool **fails** the job; it does not skip.
 
-## The rust-fs-core pin is declared in three places
+## The rust-fs-core release is declared in three places
 
-`Cargo.toml` and `fuzz/Cargo.toml` take core from crates.io by exact version
-(`version = "=X.Y.Z"`), never by path, and `chores.yml` (`FS_CORE_REF`) checks
-out the same release beside the repository for its scripts. A bump moves all
-three; `every_declaration_of_the_am_fs_core_pin_names_the_same_version` in
+`Cargo.toml` and `fuzz/Cargo.toml` ask crates.io for core as a range
+(`version = "0"`), never by exact version and never by path, so the release
+each is built against is written in its lockfile, `Cargo.lock` and
+`fuzz/Cargo.lock`. `chores.yml` (`FS_CORE_REF`) checks out the same release
+beside the repository for its scripts. A bump is `cargo update -p rust-fs-core`
+in both crates and the new tag in `FS_CORE_REF`;
+`every_declaration_of_the_am_fs_core_pin_names_the_same_version` in
 `tests/ci_profile.rs` fails, naming the file left behind, when one is missed
-(#144), and `every_manifest_pins_rust_fs_core_by_exact_version_and_not_by_path`
-fails on a committed path dependency.
+(#144), `every_manifest_takes_rust_fs_core_as_a_range_and_not_by_path` fails on
+an exact or path dependency, and `scripts/check-dependencies.sh` (`chore
+dependencies`, the `are-dependency-updated` job) fails when `Cargo.lock` is
+behind a published release.
 
 To build against a local `../rust-fs-core` while changing both, patch it in a
 `.cargo/config.toml`, which is gitignored and never committed:

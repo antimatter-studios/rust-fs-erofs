@@ -3527,10 +3527,26 @@ overflow-checks = false
 /// elsewhere, not a second, independent pin.
 fn am_fs_core_versions_declared(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
+    let mut locked_package = false;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('#') {
             continue;
+        }
+        // A Cargo.lock entry: `name = "rust-fs-core"`, then its `version`.
+        if locked_package {
+            if let Some(v) = quoted_value_after(line, "version") {
+                found.push(("the locked rust-fs-core `version`".to_string(), v));
+                locked_package = false;
+                continue;
+            }
+        }
+        if line == "name = \"rust-fs-core\"" {
+            locked_package = true;
+            continue;
+        }
+        if line.is_empty() || line.starts_with('[') {
+            locked_package = false;
         }
         if line.contains("rust-fs-core") {
             if let Some(v) = quoted_value_after(line, "version") {
@@ -3587,10 +3603,10 @@ fn as_version(raw: &str) -> Option<String> {
 /// known to carry a pin, so one that stops carrying it is a failure
 /// rather than a file the walk no longer visits. `release.yml` is not
 /// here because it declares nothing: it runs `chore siblings`, which
-/// reads `FS_CORE_REF` from `chores.yml`. `fuzz.yml` left the list when
-/// the fuzz crate began taking core from crates.io by exact version: it
-/// no longer clones core at all.
-const FILES_THAT_PIN_AM_FS_CORE: &[&str] = &["Cargo.toml", "fuzz/Cargo.toml", "chores.yml"];
+/// reads `FS_CORE_REF` from `chores.yml`. The manifests left the list when
+/// they began asking for core as a range (`"0"`): the release the crates
+/// are built against is written only in their lockfiles now.
+const FILES_THAT_PIN_AM_FS_CORE: &[&str] = &["Cargo.lock", "fuzz/Cargo.lock", "chores.yml"];
 
 /// Every file that names the `rust-fs-core` this crate is built against
 /// names the same one (#144).
@@ -3656,16 +3672,19 @@ fn every_declaration_of_the_am_fs_core_pin_names_the_same_version() {
     );
 }
 
-/// Every manifest takes `rust-fs-core` from crates.io by exact version,
-/// never by path.
+/// Every manifest takes `rust-fs-core` from crates.io as a range, never
+/// by exact version and never by path.
 ///
 /// A committed path dependency builds against whatever happens to be
 /// checked out beside the repository, so two machines can build two
 /// different cores from one commit. A local override belongs in a
 /// gitignored `.cargo/config.toml` `[patch.crates-io]`, and this guard
-/// keeps it out of the committed manifests.
+/// keeps it out of the committed manifests. An exact `=` requirement
+/// would need a manifest edit for every core release; as a range, the
+/// release is the lockfile's, and scripts/check-dependencies.sh fails
+/// when the lockfile is behind a published one.
 #[test]
-fn every_manifest_pins_rust_fs_core_by_exact_version_and_not_by_path() {
+fn every_manifest_takes_rust_fs_core_as_a_range_and_not_by_path() {
     let root = manifest_dir();
     for rel in ["Cargo.toml", "fuzz/Cargo.toml"] {
         let text = read_or_panic(&root.join(rel));
@@ -3689,8 +3708,9 @@ fn every_manifest_pins_rust_fs_core_by_exact_version_and_not_by_path() {
         let version = quoted_value_after(line, "version")
             .unwrap_or_else(|| panic!("{rel} gives rust-fs-core no version: {line}"));
         assert!(
-            version.starts_with('='),
-            "{rel} asks for rust-fs-core {version}, a range; pin the release exactly with ={version}"
+            !version.starts_with('='),
+            "{rel} pins rust-fs-core exactly ({version}); ask for a range such as \"0\" \
+             and let Cargo.lock hold the release"
         );
     }
     let ignore = read_or_panic(&root.join(".gitignore"));
@@ -3716,10 +3736,10 @@ const CORE_WITH_TREE_SOURCE: [u64; 3] = [0, 3, 15];
 #[test]
 fn the_rust_fs_core_pin_carries_the_shared_tree_transfer() {
     let root = manifest_dir();
-    let (_, pinned) = am_fs_core_versions_declared(&read_or_panic(&root.join("Cargo.toml")))
+    let (_, pinned) = am_fs_core_versions_declared(&read_or_panic(&root.join("Cargo.lock")))
         .into_iter()
         .next()
-        .expect("Cargo.toml declares the rust-fs-core pin");
+        .expect("Cargo.lock holds a rust-fs-core release");
     let parts: Vec<u64> = pinned
         .split('.')
         .map(|p| p.parse().expect("the rust-fs-core pin is numeric"))
@@ -3755,6 +3775,22 @@ mod core_pin_parser {
             vec![(
                 "the rust-fs-core dependency's `version`".to_string(),
                 "0.4.3".to_string()
+            )],
+        );
+    }
+
+    /// A Cargo.lock entry names its release on the line after its name.
+    #[test]
+    fn a_lockfile_entry_declares_its_version() {
+        let lock = "[[package]]\nname = \"rust-fs-core\"\nversion = \"0.5.2\"\n\
+                    source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n\
+                    [[package]]\nname = \"other\"\nversion = \"1.0.0\"\n\
+                    dependencies = [\n \"rust-fs-core\",\n]\n";
+        assert_eq!(
+            am_fs_core_versions_declared(lock),
+            vec![(
+                "the locked rust-fs-core `version`".to_string(),
+                "0.5.2".to_string()
             )],
         );
     }
