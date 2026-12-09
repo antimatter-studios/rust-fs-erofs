@@ -100,7 +100,7 @@ assert jobs["fixtures"]["if"] == "github.ref == 'refs/heads/main'"
 for name, value in doc["env"].items():
     assert whole_ci["env"].get(name) == value, name
 assert "FLTH_SHARED_MEMORY" in doc["env"]
-assert jobs["gate"]["steps"][0]["run"] == whole_ci["jobs"]["fixtures-gate"]["steps"][0]["run"]
+assert jobs["ci"]["steps"][0]["run"] == whole_ci["jobs"]["fixtures-gate"]["steps"][0]["run"]
 assert "gh cache delete " + key in by["They are whole"]["run"]
 for part in ("test-disks/build-fixtures.sh", "test-disks/guest-build-images.sh", "test-disks/sparse-copy.sh",
              "scripts/vm-setup.sh", "scripts/fixtures-key.sh", "scripts/fixtures-pack.sh",
