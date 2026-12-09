@@ -261,6 +261,39 @@ jobs:
         if: always()
         run: scripts/job-memory.sh report 4096
 
+  # THE DEPENDENCIES ARE THE NEWEST RELEASE, always (owner policy): a
+  # dependency here is a range, so Cargo.lock is the only place a version is
+  # written, and it can sit behind a published release for weeks with every
+  # test green against it. This job fails, naming each package and both
+  # versions, so the agent reads the log and runs cargo update.
+  are-dependency-updated-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  are-dependency-updated:
+    name: are-dependency-updated
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: are-dependency-updated-gate
+    runs-on: ${{ needs.are-dependency-updated-gate.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: C toolchain for the gated runner
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Every dependency is the newest published release
+        run: bash scripts/check-dependencies.sh
+
   unit-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
     needs: changes
@@ -1183,7 +1216,7 @@ jobs:
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, are-dependency-updated, are-dependency-updated-gate]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -1196,7 +1229,7 @@ jobs:
   ci-ok:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     name: ci-ok
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate, are-dependency-updated, are-dependency-updated-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     permissions:
       contents: read
