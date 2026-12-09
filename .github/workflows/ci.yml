@@ -291,7 +291,7 @@ jobs:
         run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
