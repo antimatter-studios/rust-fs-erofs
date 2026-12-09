@@ -7,6 +7,7 @@
 //! `oracle_writer.rs` has `fsck.erofs` and the kernel read the same shapes.
 
 use crate::common::{dir, file, DiskImage};
+use fs_core::BlockRead;
 use fs_erofs::mkfs::{BuildOptions, Compression, Content, Node, NodeMeta, DEFAULT_FILE_MODE};
 use fs_erofs::{DataLayout, Filesystem, ZMap};
 use std::io::Cursor;
@@ -372,9 +373,10 @@ fn the_index_holds_what_the_kernel_requires_of_it() {
 /// having held that the file's last pcluster starts in an earlier block.
 fn index_ends(img: Vec<u8>, names: &[String]) -> Vec<(String, u8, u16, u32)> {
     use fs_erofs::zmap::Z_EROFS_LCLUSTER_TYPE_NONHEAD as NONHEAD;
-    let dev = common::MemDev::new(img.clone());
-    let dev = &dev as &dyn BlockRead;
-    let fs = open_image(img);
+    let disk = crate::common::DiskImage::from_bytes(&img);
+    let dev = disk.device();
+    let dev = &*dev as &dyn BlockRead;
+    let fs = DiskImage::from_bytes(&img).open();
     names
         .iter()
         .map(|name| {
@@ -420,11 +422,11 @@ fn a_file_ending_inside_a_compressed_block_ends_its_index_as_mkfs_erofs_does() {
             .map(|(n, s)| (n.as_str(), file(&text(s, s as u64))))
             .collect())
     };
-    let theirs = common::build_with_mkfs_erofs(
+    let theirs = crate::common::build_with_mkfs_erofs(
         &["-b4096", "-zlz4hc,12", "-C32768", "-Elegacy-compress"],
         &tree(),
     );
-    let theirs = index_ends(theirs.bytes, &names);
+    let theirs = index_ends(std::fs::read(theirs.path()).unwrap(), &names);
     // What `mkfs.erofs` writes, so that a change in it is seen as one.
     for ((name, kind, clusterofs, block), size) in theirs.iter().zip(sizes) {
         let want = match (size % 4096) as u16 {
@@ -433,7 +435,7 @@ fn a_file_ending_inside_a_compressed_block_ends_its_index_as_mkfs_erofs_does() {
         };
         assert_eq!((*kind, *clusterofs, *block), want, "mkfs.erofs: {name}");
     }
-    let ours = mkfs::build_image_with(tree(), 12, options()).unwrap();
+    let ours = fs_erofs::mkfs::build_image_with(tree(), 12, options()).unwrap();
     assert_eq!(index_ends(ours, &names), theirs);
 }
 
