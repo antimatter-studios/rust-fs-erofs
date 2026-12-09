@@ -4357,10 +4357,8 @@ fn encode_chunkmap(n: &PlanNode, addrs: &[u32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_device::MemDev;
+    use crate::test_device::TestImage;
     use crate::Filesystem;
-    use fs_core::BlockRead;
-    use std::sync::Arc;
 
     fn dir(entries: Vec<(&str, Node<'static>)>) -> Node<'static> {
         let mut m = BTreeMap::new();
@@ -4383,14 +4381,15 @@ mod tests {
         }
     }
 
-    fn open(img: Vec<u8>) -> Filesystem {
-        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
-        Filesystem::open(dev).unwrap()
+    /// The image opened. Its file is removed when `img` drops here; the
+    /// device keeps it open, as a Unix file outlives its last name.
+    fn open(img: TestImage) -> Filesystem {
+        img.open()
     }
 
     #[test]
     fn empty_dir_image_round_trips() {
-        let img = build_image(dir(vec![]), 12).unwrap();
+        let img = TestImage::build(dir(vec![]), 12).unwrap();
         let fs = open(img);
         let root = fs.root_inode().unwrap();
         assert!(root.is_dir());
@@ -4402,7 +4401,7 @@ mod tests {
 
     #[test]
     fn one_file_round_trips() {
-        let img = build_image(dir(vec![("hello.txt", file(b"hi there\n"))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("hello.txt", file(b"hi there\n"))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/hello.txt").unwrap();
         assert!(inode.is_regular_file());
@@ -4415,7 +4414,7 @@ mod tests {
     #[test]
     fn nested_dirs_and_multi_block_file() {
         let big: Vec<u8> = (0..200_000u32).map(|i| (i & 0xFF) as u8).collect();
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![
                 ("sub", dir(vec![("nested.txt", file(b"nested\n"))])),
                 ("big.bin", file(&big)),
@@ -4439,7 +4438,7 @@ mod tests {
 
     #[test]
     fn empty_file_works() {
-        let img = build_image(dir(vec![("empty.txt", file(b""))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("empty.txt", file(b""))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/empty.txt").unwrap();
         assert_eq!(inode.size, 0);
@@ -4449,19 +4448,19 @@ mod tests {
 
     #[test]
     fn rejects_invalid_name() {
-        let img = build_image(dir(vec![("bad/name", file(b""))]), 12);
+        let img = TestImage::build(dir(vec![("bad/name", file(b""))]), 12);
         assert!(matches!(img, Err(Error::BadDirent(_))));
     }
 
     #[test]
     fn invalid_blkszbits_rejected() {
-        assert!(build_image(dir(vec![]), 5).is_err());
-        assert!(build_image(dir(vec![]), 20).is_err());
+        assert!(TestImage::build(dir(vec![]), 5).is_err());
+        assert!(TestImage::build(dir(vec![]), 20).is_err());
     }
 
     #[test]
     fn small_file_emits_flat_inline() {
-        let img = build_image(dir(vec![("tiny.bin", file(b"tiny payload"))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("tiny.bin", file(b"tiny payload"))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/tiny.bin").unwrap();
         assert_eq!(inode.format.layout, DataLayout::FlatInline);
@@ -4481,7 +4480,7 @@ mod tests {
             },
             xattrs: Vec::new(),
         };
-        let img = build_image(dir(vec![("a.txt", n)]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("a.txt", n)]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/a.txt").unwrap();
         assert_eq!(inode.on_disk_size, 64);
@@ -4525,7 +4524,7 @@ mod tests {
         // Smaller-than-lcluster file: a single HEAD1 entry (or PLAIN
         // fallback if the LZ4 frame doesn't shrink it).
         let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-        let img = build_image(dir(vec![("c.bin", compressed(&payload))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", compressed(&payload))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert!(inode.is_regular_file());
@@ -4542,7 +4541,7 @@ mod tests {
         // 5 separate pclusters under our W2a one-per-lcluster policy.
         let bs: usize = 4096;
         let payload: Vec<u8> = vec![b'a'; 5 * bs];
-        let img = build_image(dir(vec![("c.bin", compressed(&payload))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", compressed(&payload))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert_eq!(inode.size as usize, payload.len());
@@ -4567,7 +4566,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             payload.push((state >> 56) as u8);
         }
-        let img = build_image(dir(vec![("r.bin", compressed(&payload))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("r.bin", compressed(&payload))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/r.bin").unwrap();
         assert_eq!(inode.size as usize, payload.len());
@@ -4584,7 +4583,7 @@ mod tests {
         let bs: usize = 4096;
         let n = 3 * bs + bs / 2;
         let payload: Vec<u8> = (0..n as u32).map(|i| (i & 0xFF) as u8).collect();
-        let img = build_image(dir(vec![("p.bin", compressed(&payload))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("p.bin", compressed(&payload))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/p.bin").unwrap();
         assert_eq!(inode.size as usize, payload.len());
@@ -4616,7 +4615,7 @@ mod tests {
             ztailpacking: false,
             target_pcluster_blocks: CompressedFileSpec::default_target_pcluster_blocks(),
         });
-        let img = build_image(dir(vec![("c.bin", n)]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", n)]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert_eq!(inode.size as usize, payload.len());
@@ -4635,7 +4634,7 @@ mod tests {
         // pack of 8 bytes). Ztailpacking off so the lcluster owns a
         // real pcluster block.
         let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("c.bin", compressed_compacted2b(&payload, false))]),
             12,
         )
@@ -4662,7 +4661,7 @@ mod tests {
         // 3 tail 4B packs = 6 packs total, all 4B form.
         let bs: usize = 4096;
         let payload: Vec<u8> = vec![b'a'; 12 * bs];
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("c.bin", compressed_compacted2b(&payload, false))]),
             12,
         )
@@ -4684,7 +4683,7 @@ mod tests {
         // bitstream encoding.
         let bs: usize = 4096;
         let payload: Vec<u8> = vec![b'b'; 22 * bs];
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("c.bin", compressed_compacted2b(&payload, false))]),
             12,
         )
@@ -4706,7 +4705,7 @@ mod tests {
         // returns the (offset, size) and `read_compressed_block`
         // dispatches to the inline-tail path.
         let payload = b"hello compressed inline tail bytes pattern\n".repeat(10);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("c.bin", compressed_compacted2b(&payload, true))]),
             12,
         )
@@ -4727,7 +4726,7 @@ mod tests {
         let bs: usize = 4096;
         let n = 3 * bs + bs / 2;
         let payload: Vec<u8> = (0..n as u32).map(|i| (i & 0xFF) as u8).collect();
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("p.bin", compressed_compacted2b(&payload, false))]),
             12,
         )
@@ -4757,7 +4756,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             payload.push((state >> 56) as u8);
         }
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![("r.bin", compressed_compacted2b(&payload, false))]),
             12,
         )
@@ -4777,7 +4776,7 @@ mod tests {
         // pad-before-index alignment path for the second inode.
         let p1 = b"first file payload\n".repeat(40);
         let p2 = b"second file payload differs\n".repeat(60);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![
                 ("a.bin", compressed_compacted2b(&p1, false)),
                 ("b.bin", compressed_compacted2b(&p2, false)),
@@ -4820,7 +4819,7 @@ mod tests {
     #[test]
     fn a_compressed_read_opens_its_index_once() {
         let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(4460);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![(
                 "big.txt",
                 compressed_with(CompressedAlgo::Lz4, &payload),
@@ -4857,7 +4856,7 @@ mod tests {
         // algorithm_type byte = 1 routes the reader to
         // `decompress::Algorithm::Lzma`.
         let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Lzma, &payload),
@@ -4882,7 +4881,7 @@ mod tests {
         // dispatch wires algorithm 1 through correctly.
         let bs: usize = 4096;
         let payload: Vec<u8> = vec![b'a'; 5 * bs];
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Lzma, &payload),
@@ -4902,7 +4901,7 @@ mod tests {
     #[test]
     fn compressed_deflate_small_file() {
         let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Deflate, &payload),
@@ -4924,7 +4923,7 @@ mod tests {
     fn compressed_deflate_multi_lcluster() {
         let bs: usize = 4096;
         let payload: Vec<u8> = vec![b'a'; 5 * bs];
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Deflate, &payload),
@@ -5008,7 +5007,7 @@ mod tests {
             "expected 2 lclusters to collate into 1 pcluster, got {n_pcl}"
         );
 
-        let img = build_image(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert_eq!(inode.size as usize, payload.len());
@@ -5054,7 +5053,7 @@ mod tests {
         assert_eq!(n_lcl, 2);
         assert_eq!(n_pcl, 2, "incompressible lclusters must NOT collate");
 
-        let img = build_image(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         let mut buf = vec![0u8; payload.len()];
@@ -5089,7 +5088,7 @@ mod tests {
             "expected collation to reduce pcluster count below lcluster count, got {n_pcl}/{n_lcl}"
         );
 
-        let img = build_image(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert_eq!(inode.format.layout, DataLayout::Compression);
@@ -5122,7 +5121,7 @@ mod tests {
             "3 highly compressible lclusters should collate into 1 pcluster"
         );
 
-        let img = build_image(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         assert_eq!(inode.format.layout, DataLayout::CompressionLegacy);
@@ -5161,7 +5160,7 @@ mod tests {
         // contains one pcluster per lcluster, each 1 block. Compute
         // the size as a closed form and compare against the actual
         // collated build.
-        let new_img = build_image(
+        let new_img = TestImage::build(
             dir(vec![(
                 "c.bin",
                 collated_lz4(&payload, 1, CompressedIndexFormat::Compacted2B),
@@ -5283,7 +5282,7 @@ mod tests {
         // Round-trip via the reader: this is the real test -- if the
         // per-pack base-blkaddr math is wrong we'd get garbage at
         // some lcluster's offset.
-        let img = build_image(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("c.bin", Node::CompressedFile(spec))]), 12).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/c.bin").unwrap();
         let mut buf = vec![0u8; payload.len()];
@@ -5315,7 +5314,7 @@ mod tests {
     fn dirents_sorted_byte_wise_within_block() {
         // Names fed in non-alphabetical order so the assertion catches a
         // regression to insertion order.
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![
                 ("zebra", file(b"z")),
                 ("apple", file(b"a")),
@@ -5357,7 +5356,7 @@ mod tests {
 
     #[test]
     fn superblock_checksum_round_trips() {
-        let img = build_image(
+        let img = TestImage::build(
             dir(vec![
                 ("a.txt", file(b"hello\n")),
                 ("b.txt", file(b"world\n")),
@@ -5374,7 +5373,7 @@ mod tests {
         // undone with `^ 0xFFFFFFFF`.
         let off = EROFS_SUPER_OFFSET as usize;
         let block_size: usize = 1 << 12;
-        let raw: Vec<u8> = img[off..block_size].to_vec();
+        let raw: Vec<u8> = img.read(off as u64, block_size - off);
         let stored_csum = u32::from_le_bytes(raw[0x04..0x08].try_into().unwrap());
 
         let mut tmp = raw.clone();
@@ -5394,18 +5393,19 @@ mod tests {
 
     #[test]
     fn superblock_verify_checksum_detects_tampering() {
-        let img = build_image(dir(vec![("a.txt", file(b"hello\n"))]), 12).unwrap();
+        let img = TestImage::build(dir(vec![("a.txt", file(b"hello\n"))]), 12).unwrap();
         let off = EROFS_SUPER_OFFSET as usize;
         let block_size: usize = 1 << 12;
 
         // Tamper one byte AFTER the checksum field — verify_checksum
         // must return false now that the recomputed CRC differs.
-        let mut tampered = img.clone();
-        tampered[off + 0x10] ^= 0xFF;
-        let fs = open(img.clone());
+        let block = img.read(off as u64, block_size - off);
+        let mut tampered = block.clone();
+        tampered[0x10] ^= 0xFF;
+        let fs = open(img);
         let sb = fs.superblock();
-        assert!(sb.verify_checksum(&img[off..block_size]));
-        assert!(!sb.verify_checksum(&tampered[off..block_size]));
+        assert!(sb.verify_checksum(&block));
+        assert!(!sb.verify_checksum(&tampered));
     }
 
     // --- W5: BuildOptions writer extensions ------------------------------
@@ -5439,16 +5439,15 @@ mod tests {
             ],
             ..BuildOptions::default()
         };
-        let img = build_image_with(dir(vec![("a.txt", file(b"hi"))]), 12, opts).unwrap();
+        let img = TestImage::build_with(dir(vec![("a.txt", file(b"hi"))]), 12, opts).unwrap();
         // Re-parse the SB directly out of the raw bytes so we can also
-        // pass the bytes to read_xattr_prefix_dictionary as a MemDev.
-        let off = EROFS_SUPER_OFFSET as usize;
-        let sb = crate::superblock::Superblock::parse(&img[off..off + 128]).unwrap();
+        // pass the image to read_xattr_prefix_dictionary as a device.
+        let sb = crate::superblock::Superblock::parse(&img.read(EROFS_SUPER_OFFSET, 128)).unwrap();
         assert_eq!(sb.xattr_prefix_count, 2);
         assert!(sb.xattr_prefix_start > 0);
 
-        let dev = MemDev::new(img);
-        let dict = read_xattr_prefix_dictionary(&dev, &sb).expect("read dict");
+        let dev = img.device();
+        let dict = read_xattr_prefix_dictionary(&*dev, &sb).expect("read dict");
         assert_eq!(dict.len(), 2);
         assert_eq!(dict[0].base_index, ns::USER);
         assert_eq!(dict[0].infix, b"dataitem");
@@ -5468,7 +5467,7 @@ mod tests {
             }],
             ..BuildOptions::default()
         };
-        let img = build_image_with(dir(vec![("a.txt", file(b"hi"))]), 12, opts).unwrap();
+        let img = TestImage::build_with(dir(vec![("a.txt", file(b"hi"))]), 12, opts).unwrap();
         let fs = open(img);
         assert_eq!(fs.superblock().xattr_prefix_count, 1);
         let dict = fs.xattr_prefix_dict().unwrap();
@@ -5492,7 +5491,7 @@ mod tests {
             compr_cfgs: Some(cfg),
             ..BuildOptions::default()
         };
-        let img = build_image_with(
+        let img = TestImage::build_with(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Lz4, &payload),
@@ -5505,7 +5504,7 @@ mod tests {
         // max_pcluster_blks, then ten reserved bytes -- and nothing of the
         // next record, since LZ4 is the only one.
         assert_eq!(
-            &img[1152..1168],
+            &img.read(1152, 16)[..],
             &[0x0e, 0x00, 0xff, 0xff, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             "the LZ4 record's size, max_distance, max_pcluster_blks and reserved bytes"
         );
@@ -5534,7 +5533,7 @@ mod tests {
             compr_cfgs: Some(cfg),
             ..BuildOptions::default()
         };
-        let img = build_image_with(
+        let img = TestImage::build_with(
             dir(vec![(
                 "c.bin",
                 compressed_with(CompressedAlgo::Lzma, &payload),
@@ -5575,7 +5574,7 @@ mod tests {
                 ("file.txt", file(b"hi")),
             ]),
         )]);
-        let img = build_image(tree, 12).unwrap();
+        let img = TestImage::build(tree, 12).unwrap();
         let fs = open(img);
         let root = fs.root_inode().unwrap();
         assert_eq!(root.nlink, 3, "root nlink: ., .., a");
@@ -5590,12 +5589,12 @@ mod tests {
     #[test]
     fn dir_nlink_with_no_subdirs() {
         // Empty dir -> nlink = 2; dir of files only -> nlink = 2.
-        let img1 = build_image(dir(vec![]), 12).unwrap();
+        let img1 = TestImage::build(dir(vec![]), 12).unwrap();
         let fs1 = open(img1);
         assert_eq!(fs1.root_inode().unwrap().nlink, 2);
 
         let img2 =
-            build_image(dir(vec![("a.txt", file(b"a")), ("b.txt", file(b"b"))]), 12).unwrap();
+            TestImage::build(dir(vec![("a.txt", file(b"a")), ("b.txt", file(b"b"))]), 12).unwrap();
         let fs2 = open(img2);
         assert_eq!(fs2.root_inode().unwrap().nlink, 2);
     }
@@ -5603,7 +5602,9 @@ mod tests {
     #[test]
     fn build_image_default_options_byte_compatible() {
         // Sanity: build_image and build_image_with(default) produce
-        // byte-identical output for a non-trivial tree.
+        // byte-identical output for a non-trivial tree. The two `Vec` APIs
+        // are what is under test, on an 8 KiB tree, so these two images
+        // stay in memory.
         let img1 =
             build_image(dir(vec![("a.txt", file(b"hi")), ("sub", dir(vec![]))]), 12).unwrap();
         let img2 = build_image_with(
@@ -5644,7 +5645,7 @@ mod tests {
                 b"value".to_vec(),
             )],
         };
-        let img = build_image_with(dir(vec![("f.txt", f)]), 12, opts).unwrap();
+        let img = TestImage::build_with(dir(vec![("f.txt", f)]), 12, opts).unwrap();
         let fs = open(img);
         let inode = fs.lookup_path("/f.txt").unwrap();
         let xattrs = fs.xattrs(&inode).unwrap();
@@ -5764,7 +5765,7 @@ mod tests {
             .zip(&contents)
             .map(|(name, data)| (*name, file(data)))
             .collect();
-        let img = build_image(dir(entries), 12).unwrap();
+        let img = TestImage::build(dir(entries), 12).unwrap();
         let fs = open(img);
         let root = fs.root_inode().unwrap();
 
@@ -5830,7 +5831,7 @@ mod tests {
             build_time_nsec: 7,
             ..BuildOptions::default()
         };
-        let fs = open(build_image_with(dir(vec![]), 12, options).unwrap());
+        let fs = open(TestImage::build_with(dir(vec![]), 12, options).unwrap());
         let sb = fs.superblock();
         assert_eq!(sb.uuid, uuid);
         assert_eq!(sb.build_time, EPOCH);
@@ -5853,7 +5854,7 @@ mod tests {
             ]),
             4,
         );
-        let fs = open(build_image_with(tree, 12, options).unwrap());
+        let fs = open(TestImage::build_with(tree, 12, options).unwrap());
         for path in ["/", "/a", "/sub", "/sub/b"] {
             let inode = fs.lookup_path(path).unwrap();
             assert_eq!(inode.on_disk_size as u64, COMPACT_INODE_SIZE, "{path}");
@@ -5873,7 +5874,7 @@ mod tests {
             ("same", with_mtime(file(b"x"), EPOCH)),
             ("other", with_mtime(file(b"y"), EPOCH + 1)),
         ]);
-        let fs = open(build_image_with(tree, 12, options).unwrap());
+        let fs = open(TestImage::build_with(tree, 12, options).unwrap());
         let same = fs.lookup_path("/same").unwrap();
         assert_eq!(same.on_disk_size as u64, COMPACT_INODE_SIZE);
         assert_eq!(same.mtime, EPOCH);
@@ -5896,10 +5897,9 @@ mod tests {
                 ("sub", dir(vec![("b", file(&[7u8; 9000]))])),
             ])
         };
-        assert_eq!(
-            build_image_with(tree(), 12, options()).unwrap(),
-            build_image_with(tree(), 12, options()).unwrap()
-        );
+        assert!(TestImage::build_with(tree(), 12, options())
+            .unwrap()
+            .same_as(&TestImage::build_with(tree(), 12, options()).unwrap()));
     }
 
     fn link(target: &str) -> Node<'static> {
@@ -5927,7 +5927,7 @@ mod tests {
             ),
             ("sym-link", link("sym")),
         ]);
-        let fs = open(build_image(tree, 12).unwrap());
+        let fs = open(TestImage::build(tree, 12).unwrap());
         assert_eq!(
             fs.superblock().inos,
             5,
@@ -5962,7 +5962,7 @@ mod tests {
         let names: Vec<String> = (0..=u16::MAX as u32).map(|i| i.to_string()).collect();
         let links = dir(names.iter().map(|n| (n.as_str(), link("/f"))).collect());
         let tree = dir(vec![("f", file(b"many")), ("links", links)]);
-        let fs = open(build_image(tree, 12).unwrap());
+        let fs = open(TestImage::build(tree, 12).unwrap());
         let f = fs.lookup_path("/f").unwrap();
         assert_eq!(f.nlink, u16::MAX as u32 + 2);
         assert_eq!(f.on_disk_size as u64, EXTENDED_INODE_SIZE);
@@ -5983,7 +5983,7 @@ mod tests {
             ),
         ] {
             assert!(
-                matches!(build_image(tree, 12), Err(Error::BadInode(_))),
+                matches!(TestImage::build(tree, 12), Err(Error::BadInode(_))),
                 "{label}"
             );
         }
@@ -6026,9 +6026,9 @@ mod tests {
             share_xattrs: true,
             ..BuildOptions::default()
         };
-        let img = build_image_with(tree, 12, options).unwrap();
-        let dev = MemDev::new(img.clone());
-        let fs = open(img);
+        let img = TestImage::build_with(tree, 12, options).unwrap();
+        let dev = img.device();
+        let fs = img.open();
         assert_ne!(fs.superblock().xattr_blkaddr, 0, "a shared xattr area");
 
         let label_pair = (
@@ -6037,7 +6037,7 @@ mod tests {
         );
         for (path, inline) in [("/a", 0), ("/b", 1), ("/c", 0)] {
             let inode = fs.lookup_path(path).unwrap();
-            let (shared, entries) = read_inline_xattrs(&dev, fs.superblock(), &inode).unwrap();
+            let (shared, entries) = read_inline_xattrs(&*dev, fs.superblock(), &inode).unwrap();
             assert_eq!(shared.len(), 1, "{path}: the label is a reference");
             assert_eq!(entries.len(), inline, "{path}: inline entries");
             let mut got = fs.xattrs(&inode).unwrap();
@@ -6085,8 +6085,8 @@ mod tests {
                 ztailpacking,
                 target_pcluster_blocks: 1,
             });
-            let img = build_image(dir(vec![("f", node)]), 12).unwrap();
-            let fs = open(img.clone());
+            let img = TestImage::build(dir(vec![("f", node)]), 12).unwrap();
+            let fs = img.open();
             let inode = fs.lookup_path("/f").unwrap();
             let end = inode.body_end(fs.superblock());
             assert_eq!(
@@ -6098,8 +6098,8 @@ mod tests {
             fs.read_file(&inode, 0, &mut buf).unwrap();
             assert!(buf == data, "{label}: reads back other bytes");
             if ztailpacking {
-                let header = (end.next_multiple_of(8)) as usize;
-                let advise = u16::from_le_bytes([img[header + 4], img[header + 5]]);
+                let header = end.next_multiple_of(8);
+                let advise = u16::from_le_bytes(img.read(header + 4, 2).try_into().unwrap());
                 assert_ne!(
                     advise & Z_EROFS_ADVISE_INLINE_PCLUSTER,
                     0,
@@ -6121,7 +6121,7 @@ mod tests {
             (",comma", file(b",")),
             ("a", file(b"a")),
         ]);
-        let fs = open(build_image(tree, 12).unwrap());
+        let fs = open(TestImage::build(tree, 12).unwrap());
         let root = fs.root_inode().unwrap();
         let names: Vec<Vec<u8>> = fs
             .read_dir(&root)

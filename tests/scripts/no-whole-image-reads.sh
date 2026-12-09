@@ -6,8 +6,11 @@
 # snapshots and hashes in bounded memory, and `read_small_file` refuses
 # anything over 1 MiB.
 #
-# This fails, in the tests, on each shape that puts an image back in memory,
-# beyond the files listed below with their reasons:
+# The library's own tests build theirs with `TestImage` (src/test_device.rs),
+# into a temporary file; `MemDev` there is for hand-made toys under 64 KiB.
+#
+# This fails, in the tests and in src/, on each shape that puts an image back
+# in memory, beyond the files listed below with their reasons:
 #
 #   read      `fs::read` of a whole file
 #   device    a type implementing a block-device trait: the shape of an
@@ -17,6 +20,7 @@
 #   sink      `build_image_to` into a `Cursor` over a `Vec`
 #   memdev    the name `MemDev`, the in-memory device this suite used to share
 #   frombytes an image assembled whole before being written to a file
+#             (tests only: src/test_device.rs keeps it for toys)
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -75,6 +79,20 @@ allowed() {
         # rust-fs-core 0.5.1's salvage kit takes the healthy image as a Vec;
         # its `SourceDriver`, which reads files, ships in 0.5.2.
         "tests/layers_conformance.rs vec"|"tests/layers_conformance.rs frombytes") echo 1 ;;
+        # The definitions of `build_image` and `build_image_with`, the one
+        # calling the other, a comment naming both, and the unit test that
+        # the two `Vec` APIs build the same 8 KiB image.
+        "src/mkfs.rs vec") echo 6 ;;
+        # `build_image_with` writing into a `Cursor`: the API itself.
+        "src/mkfs.rs sink") echo 1 ;;
+        # Three toys of 8 to 64 KiB, each damaged one structure at a time.
+        "src/primitives.rs vec") echo 3 ;;
+        # The primitives' window over a source: library code, not a test.
+        "src/primitives.rs device") echo 1 ;;
+        # `MemDev` itself, for toys.
+        "src/test_device.rs device") echo 1 ;;
+        # A read counter over a toy's device; it holds nothing of its own.
+        "src/zmap.rs device") echo 1 ;;
         *) echo 0 ;;
     esac
 }
@@ -83,7 +101,9 @@ scanned=0
 while IFS= read -r source; do
     scanned=$((scanned + 1))
     rel="${source#"$REPO/"}"
-    for shape in read device vec sink memdev frombytes; do
+    shapes="read device vec sink memdev frombytes"
+    case "$rel" in src/*) shapes="read device vec sink" ;; esac
+    for shape in $shapes; do
         pattern_name="${shape}_pattern"
         pattern="${!pattern_name}"
         count="$(grep -cE "$pattern" "$source" || true)"
@@ -93,8 +113,8 @@ while IFS= read -r source; do
             grep -nE "$pattern" "$source" >&2 || true
         }
     done
-done < <(find "$REPO/tests" -name '*.rs' -type f | sort)
-[ "$scanned" -gt 20 ] || fail "only $scanned test sources scanned"
+done < <(find "$REPO/tests" "$REPO/src" -name '*.rs' -type f | sort)
+[ "$scanned" -gt 20 ] || fail "only $scanned sources scanned"
 
 # mkfs must stream both its source files and its finished image.
 cli="src/cli/erofs/mkfs.rs"
