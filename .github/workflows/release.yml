@@ -13,22 +13,10 @@ env:
   FLTH_SHARED_MEMORY: 2G
 
 jobs:
-  verify-tag-gate:
-    runs-on: antimatter-vps-gate
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick linux-x64
-
-  # Cheap and release-specific: a tag that disagrees with Cargo.toml would
-  # publish a version nobody asked for, and a version number taken by
-  # mistake cannot be reclaimed.
   verify-tag:
-    needs: verify-tag-gate
+    needs: verify-tag
     name: verify tag matches Cargo.toml
-    runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: C toolchain for the gated runner
