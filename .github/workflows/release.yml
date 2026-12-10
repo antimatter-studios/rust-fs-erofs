@@ -146,8 +146,6 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-        with:
-          persist-credentials: false
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
 
