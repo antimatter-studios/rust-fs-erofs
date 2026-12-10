@@ -387,7 +387,11 @@ fn release_cli_gaps(yaml: &str, core_ref: &str, toolchain: &str) -> Vec<String> 
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        for need in ["ci", "publish"] {
+        // `ci` used to be here, and release.yml no longer calls it: a
+        // local `uses:` in that file made the workflow never start (#421).
+        // The tag's own ci.yml run is the gate, and `verify-tag` is what
+        // the shipping stays behind.
+        for need in ["publish"] {
             if !needs.iter().any(|n| n == need) {
                 gaps.push(format!("job {name} does not need job {need}"));
             }
@@ -492,8 +496,8 @@ fn the_release_cli_reader_discriminates() {
     let good = format!(
         "permissions:\n  contents: read\n\
          jobs:\n  test:\n    steps:\n      - run: chore test\n\
-         \x20 publish:\n    needs: ci\n    steps:\n      - run: cargo publish\n\
-         \x20 cli:\n    needs: [ci, publish]\n\
+         \x20 publish:\n    needs: verify-tag\n    steps:\n      - run: cargo publish\n\
+         \x20 cli:\n    needs: publish\n\
          \x20   permissions:\n      contents: write\n      id-token: write\n      attestations: write\n\
          \x20   uses: {CORE_RELEASE_CLI}{sha} # v0.2.23\n\
          \x20   with:\n      core-ref: v0.2.23\n      toolchain: 1.95.0\n      windows: true\n"
@@ -509,12 +513,8 @@ fn the_release_cli_reader_discriminates() {
     };
     expect(good.replace(sha, "v0.2.23"), "pin a full commit SHA");
     expect(
-        good.replace("needs: [ci, publish]", "needs: [ci]"),
+        good.replace("needs: publish", "needs: test"),
         "does not need job publish",
-    );
-    expect(
-        good.replace("needs: [ci, publish]", "needs: publish"),
-        "does not need job ci",
     );
     for grant in GRANTS {
         expect(

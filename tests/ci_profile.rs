@@ -2151,65 +2151,71 @@ mod cross_validation_paths_rules {
 /// What stood in `release.yml` was a copy of the gate: the package install,
 /// the virtiofsd action, the VM host setup, the box cache, `chore fixtures`,
 /// `chore lint`, `chore test` and the tier logs. Two copies of one gate drift,
-/// and the release copy was the one nobody ran on an ordinary change. On a tag
-/// the tree has already passed on main, so `gate` calls `ci.yml` at the tag's
-/// commit: one definition, and it cannot drift from itself.
+/// and the release copy was the one nobody ran on an ordinary change.
+///
+/// IT IS NOW THE TAG'S OWN RUN (#420). `release.yml` called `ci.yml` for one
+/// release, and GitHub then never started the workflow: every v0.7.0 push and a
+/// manual dispatch ended in `startup_failure`, with the call present and with
+/// it gone but the gate jobs kept. `ci.yml` triggers on `v*` itself, so the
+/// tag's commit is tested by the one definition of the gate without the call.
 #[test]
 fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
     let path = workflow_path("release.yml");
     let text = read_or_panic(&path);
     let document = load_document(&text, &path);
 
-    let gate = job(&document, "ci", &path);
-    assert_eq!(
-        field(gate, "uses").and_then(Yaml::as_str),
-        Some("./.github/workflows/ci.yml"),
-        "release jobs.gate must call ci.yml: the tag's tree has already been through \
-         it on main, and a second copy of the gate is a second definition of it"
-    );
+    // THE TAG IS TESTED BY ci.yml ITSELF. A release with no test run at all is
+    // worse than one that waits for it, so the tag trigger is pinned here.
+    let ci_path = workflow_path("ci.yml");
+    let ci_text = read_or_panic(&ci_path);
+    let ci = load_document(&ci_text, &ci_path);
+    let tags: Vec<&str> = field(&ci, "on")
+        .and_then(|on| field(on, "push"))
+        .and_then(|push| field(push, "tags"))
+        .and_then(Yaml::as_sequence)
+        .map(|seq| seq.iter().filter_map(Yaml::as_str).collect())
+        .unwrap_or_default();
     assert!(
-        field(gate, "steps").is_none(),
-        "release jobs.gate has steps of its own: a job that calls a workflow runs none"
+        tags.iter().any(|t| t.contains('v')),
+        "ci.yml must trigger on a version tag, or a release is never tested: {tags:?}"
     );
 
-    // NOTHING ELSE RE-TESTS, and nothing else sets a guest up. A test step
-    // outside `gate` is the copy coming back.
+    // NOTHING IN release.yml CALLS ci.yml, or the release never starts.
     let jobs = field(&document, "jobs")
         .and_then(Yaml::as_mapping)
         .unwrap_or_else(|| panic!("{} has no jobs", path.display()));
     for (name, body) in jobs.iter() {
         let name = name.as_str().unwrap_or("?");
+        if let Some(uses) = field(body, "uses").and_then(Yaml::as_str) {
+            assert!(
+                !uses.ends_with("ci.yml"),
+                "release jobs.{name} calls ci.yml, which makes the release never \
+                 start (#420): {uses:?}"
+            );
+        }
+        // None of what the harness replaced may come back: the 60-line
+        // erofs-utils source build that stood in this workflow and in ci.yml,
+        // and the `--ignored` opt-in that was how the oracles were selected
+        // before they became a tier of their own.
         for step in field(body, "steps")
             .and_then(Yaml::as_sequence)
             .into_iter()
             .flatten()
         {
             let run = run_of(step);
-            if name == "ci" {
-                continue;
-            }
             assert!(
                 !chore_invocations(run)
                     .iter()
                     .any(|t| t == "test" || t == "fixtures"),
                 "release jobs.{name} runs `chore test` or `chore fixtures`: the \
-                 re-test is jobs.gate's call to ci.yml: {run:?}"
+                 re-test is the tag's ci.yml run: {run:?}"
             );
-            assert!(
-                !run.contains("ci-setup-linux.sh"),
-                "release jobs.{name} sets the harness guest up itself, which only the \
-                 called gate does now: {run:?}"
-            );
-            // None of what the harness replaced may come back: the
-            // 60-line erofs-utils source build that stood in this
-            // workflow and in ci.yml, and the `--ignored` opt-in that
-            // was how the oracles were selected before they became a
-            // tier of their own.
             for deleted in [
                 "erofs-utils-1.9.1",
                 "--enable-fuse",
                 "-- --ignored",
                 "scripts/vm.sh",
+                "ci-setup-linux.sh",
             ] {
                 assert!(
                     !run.contains(deleted),
@@ -2221,16 +2227,21 @@ fn the_release_gate_calls_ci_yml_instead_of_a_copy_of_it() {
 
     // Every shipping job -- the crates.io upload, and the call to core's
     // release-cli workflow that packages the command-line tarballs and
-    // attaches them to the release -- follows one rule: nothing ships
-    // unless the gate passed.
+    // attaches them to the release -- follows one rule: nothing ships unless
+    // the tag check passed.
     for shipping in ["publish", "cli"] {
         assert!(
-            needs_of(job(&document, shipping, &path))
-                .iter()
-                .any(|n| n == "ci"),
-            "release jobs.{shipping} must need jobs.gate: nothing ships untested"
+            !needs_of(job(&document, shipping, &path)).is_empty(),
+            "release jobs.{shipping} needs nothing: nothing ships unchecked"
         );
     }
+    assert!(
+        needs_of(job(&document, "cli", &path))
+            .iter()
+            .any(|n| n == "publish"),
+        "release jobs.cli must need publish: the tarballs are attached to the \
+         release the crate's publish creates"
+    );
 }
 
 /// THE DISTINCTION THIS REPOSITORY NEEDS THAT A PORTED COPY WOULD MISS.

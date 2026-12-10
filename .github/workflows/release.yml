@@ -15,13 +15,22 @@ env:
   FLTH_SHARED_MEMORY: 2G
 
 jobs:
-  # THE GATE JOBS ARE GONE, and that is what makes this workflow start: a
-  # workflow that calls a reusable workflow AND has a `-gate` job never
-  # starts at all (`startup_failure` on every v0.7.0 run, both a tag push
-  # and a dispatch). These jobs take the same runners the gates picked.
+  verify-tag-gate:
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  # Cheap and release-specific: a tag that disagrees with Cargo.toml would
+  # publish a version nobody asked for, and a version number taken by
+  # mistake cannot be reclaimed.
   verify-tag:
+    needs: verify-tag-gate
     name: verify tag matches Cargo.toml
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v5
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -42,50 +51,19 @@ jobs:
           fi
           echo "tag and Cargo.toml agree on $crate_ver"
 
+  # THE BRANCH GATE RUNS ON THE TAG BY ITSELF (#421). ci.yml triggers on
+  # `v*`, so the tag's commit is tested by the one definition of the gate
+  # without this workflow calling it: a local `uses:` here made the release
+  # never start (`startup_failure` on every v0.7.0 push and on a dispatch),
+  # with the gate jobs or without them.
       # WHAT THE JOB HELD, memory and disk, even when a step failed: the
       # reading worth having is the one from the run that went wrong.
       - name: Memory the job held
         if: always()
         run: scripts/job-memory.sh report 4096
-  # THE BRANCH GATE, UNMODIFIED. What stood here was a copy of it: the
-  # package install, the virtiofsd action, the VM host setup, the box
-  # cache, `chore fixtures`, `chore lint`, `chore test` and the tier
-  # logs, all of it maintained twice and free to drift. On a tag the tree
-  # has already passed on main, so the re-test is the one definition:
-  # ci.yml, at the tag's commit.
-  ci:
-    name: branch CI
-    needs: verify-tag
-    uses: ./.github/workflows/ci.yml
 
-  # THE COMMAND-LINE TOOLS, as a downloadable install prefix, riding the
-  # library's release at the same version: one tag, one version, one
-  # CHANGELOG, and nothing to say a binary wraps another library than the
-  # crate it names.
-  #
-  # Packaged, attested and attached by rust-fs-core's release-cli workflow,
-  # the family's one copy (#181): a native leg per platform builds
-  # rust-fs-erofs and runs `../rust-fs-core/scripts/package-cli.sh`, which stages the
-  # names Cargo.toml's [package.metadata.package-cli] declares and checks
-  # the tarball it built; then one `attach` job, the only one there with
-  # write grants, attests both tarballs and attaches them. After `publish`,
-  # so the GitHub release that job creates for the tag exists and the two
-  # never race to create it.
-  #
-  # THE SIGNER MOVED. A Sigstore certificate names the workflow whose job
-  # signed, and for a called workflow that is the called file, not this
-  # one. The tarballs' attestations therefore name core's release-cli.yml
-  # (the .crate's, signed in `publish` below, still names this file), and
-  # an installer checks a download with
-  #
-  #   gh attestation verify <tarball> --repo antimatter-studios/rust-fs-erofs \
-  #     --signer-workflow antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml
-  #
-  # core-ref is chores.yml's FS_CORE_REF and toolchain is
-  # rust-toolchain.toml's channel; tests/release_attestation.rs fails when
-  # either disagrees, or when the call is not pinned by commit SHA.
   cli:
-    needs: [ci, publish]
+    needs: publish
     permissions:
       contents: write
       id-token: write
@@ -98,10 +76,25 @@ jobs:
       # tarballs (#185); the cli-windows job in ci.yml tests the same zip.
       windows: true
 
+  winget-gate:
+    needs: verify-tag
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick windows-x64
+
+  # WINGET, after the release holds the zips it will point at. The first
+  # version is submitted by hand (winget/README.md); every later one is
+  # submitted from here, by wingetcreate, as a pull request from the fork the
+  # token can push to. Without WINGET_TOKEN the job says so and stops: a
+  # release is not failed for a submission nobody configured.
   winget:
     name: submit the new version to winget
-    needs: cli
-    runs-on: windows-latest
+    needs: [cli, winget-gate]
+    runs-on: ${{ needs.winget-gate.outputs.runner }}
     permissions:
       contents: read
     env:
@@ -122,10 +115,20 @@ jobs:
             --urls "$base/rust-fs-erofs-$version-windows-x86_64.zip|x64" "$base/rust-fs-erofs-$version-windows-arm64.zip|arm64" `
             --submit --token $env:WINGET_TOKEN
 
+  publish-gate:
+    needs: verify-tag
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
   publish:
     name: publish to crates.io
-    needs: ci
-    runs-on: ubuntu-latest
+    needs: [verify-tag, publish-gate]
+    runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     # The only job with any write grant, because it is the only one that
     # needs one: an OIDC token for crates.io trusted publishing and for
@@ -143,14 +146,16 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+        with:
+          persist-credentials: false
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
 
       - name: Install chore
         # This job ran `scripts/ci-install-chore.sh`, which no longer exists
         # here: the step failed with exit 127 on the first tag that reached
-        # it, and no workflow but this one ever ran it. ci.yml installs chore
-        # through the family's action, and this is that same install.
+        # it. ci.yml installs chore from the family's action, and this job
+        # holds a write token, so the action is pinned to a release.
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@d0e01959e182c9c0690bcb9a1ab4f9e00e30cf11 # v0.5.2
       - name: chore siblings
         run: chore siblings
@@ -265,6 +270,7 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" target/package/*.crate --clobber
+
       # WHAT THE JOB HELD, memory and disk, even when a step failed: the
       # reading worth having is the one from the run that went wrong.
       - name: Memory the job held
