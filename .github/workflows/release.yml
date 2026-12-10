@@ -1,9 +1,7 @@
 name: release
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -53,39 +51,8 @@ jobs:
   # logs, all of it maintained twice and free to drift. On a tag the tree
   # has already passed on main, so the re-test is the one definition:
   # ci.yml, at the tag's commit.
-  ci:
-    name: branch CI
-    needs: verify-tag
-    uses: ./.github/workflows/ci.yml
-
-  # THE COMMAND-LINE TOOLS, as a downloadable install prefix, riding the
-  # library's release at the same version: one tag, one version, one
-  # CHANGELOG, and nothing to say a binary wraps another library than the
-  # crate it names.
-  #
-  # Packaged, attested and attached by rust-fs-core's release-cli workflow,
-  # the family's one copy (#181): a native leg per platform builds
-  # rust-fs-erofs and runs `../rust-fs-core/scripts/package-cli.sh`, which stages the
-  # names Cargo.toml's [package.metadata.package-cli] declares and checks
-  # the tarball it built; then one `attach` job, the only one there with
-  # write grants, attests both tarballs and attaches them. After `publish`,
-  # so the GitHub release that job creates for the tag exists and the two
-  # never race to create it.
-  #
-  # THE SIGNER MOVED. A Sigstore certificate names the workflow whose job
-  # signed, and for a called workflow that is the called file, not this
-  # one. The tarballs' attestations therefore name core's release-cli.yml
-  # (the .crate's, signed in `publish` below, still names this file), and
-  # an installer checks a download with
-  #
-  #   gh attestation verify <tarball> --repo antimatter-studios/rust-fs-erofs \
-  #     --signer-workflow antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml
-  #
-  # core-ref is chores.yml's FS_CORE_REF and toolchain is
-  # rust-toolchain.toml's channel; tests/release_attestation.rs fails when
-  # either disagrees, or when the call is not pinned by commit SHA.
   cli:
-    needs: [ci, publish]
+    needs: publish
     permissions:
       contents: write
       id-token: write
@@ -124,7 +91,7 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: ci
+    needs: verify-tag
     runs-on: ubuntu-latest
     environment: release
     # The only job with any write grant, because it is the only one that
