@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
@@ -37,8 +38,18 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS (read from there rather
+      # than restated). A sibling is a branch, never a tag and never a
+      # commit. The package guard below is core's one copy, run in place, so
+      # it needs this checkout on disk first.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: compare tag against the manifest
         shell: bash
         run: |
@@ -146,9 +157,6 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
-
       - name: Install chore
         # This job ran `scripts/ci-install-chore.sh`, which no longer exists
         # here: the step failed with exit 127 on the first tag that reached
@@ -157,6 +165,9 @@ jobs:
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@d0e01959e182c9c0690bcb9a1ab4f9e00e30cf11 # v0.5.2
       - name: chore siblings
         run: chore siblings
+
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:

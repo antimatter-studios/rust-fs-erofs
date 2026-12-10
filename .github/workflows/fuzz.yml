@@ -28,6 +28,7 @@ on:
     - cron: "0 3 * * *"
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
@@ -59,12 +60,17 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+      # THE FUZZ CRATE TAKES rust-fs-core FROM CRATES.IO; this checkout is
+      # only for core's scripts, which this job runs in place. It is the ref
+      # chores.yml pins -- a branch, never a tag and never a commit.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
-
-      # No rust-fs-core checkout: the fuzz crate takes core from crates.io
-      # at the exact release fuzz/Cargo.toml pins, the same one the parent
-      # crate does, so nothing here can lag behind it.
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       # Nightly, not the pin in rust-toolchain.toml. cargo-fuzz needs
       # `-Z sanitizer`, which stable does not have. The explicit

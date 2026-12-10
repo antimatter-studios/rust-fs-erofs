@@ -10,7 +10,6 @@ on:
       - "benches/**"
       - "src/**"
       - "scripts/bench-real-erofs-lz4hc.sh"
-      - "scripts/ci-ensure-packages.sh"
       - "tests/fixtures/download-android-erofs.sh"
       - "tests/scripts/android-tree-manifest.py"
       - ".github/workflows/real-erofs-performance.yml"
@@ -21,6 +20,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -47,25 +47,25 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: GNU time for the gated runner
-        # scripts/bench-real-erofs-lz4hc.sh measures peak RSS with
-        # /usr/bin/time. The hosted image has it; a self-hosted Linux
-        # runner may not, and the benchmark refused to run there.
-        if: runner.environment == 'self-hosted'
-        run: test -x /usr/bin/time || bash scripts/ci-ensure-packages.sh time
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+      - name: GNU time for the gated runner
+        # scripts/bench-real-erofs-lz4hc.sh measures peak RSS with
+        # /usr/bin/time. The hosted image has it; a self-hosted Linux
+        # runner may not, and the benchmark refused to run there.
+        if: runner.environment == 'self-hosted'
+        run: test -x /usr/bin/time || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" time
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
       - name: Install EROFS oracle tools
-        run: bash scripts/ci-ensure-packages.sh erofs-utils jq
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" erofs-utils jq
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit.
