@@ -15,22 +15,13 @@ env:
   FLTH_SHARED_MEMORY: 2G
 
 jobs:
-  verify-tag-gate:
-    runs-on: antimatter-vps-gate
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick linux-x64
-
-  # Cheap and release-specific: a tag that disagrees with Cargo.toml would
-  # publish a version nobody asked for, and a version number taken by
-  # mistake cannot be reclaimed.
+  # THE GATE JOBS ARE GONE, and that is what makes this workflow start: a
+  # workflow that calls a reusable workflow AND has a `-gate` job never
+  # starts at all (`startup_failure` on every v0.7.0 run, both a tag push
+  # and a dispatch). These jobs take the same runners the gates picked.
   verify-tag:
-    needs: verify-tag-gate
     name: verify tag matches Cargo.toml
-    runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -107,25 +98,10 @@ jobs:
       # tarballs (#185); the cli-windows job in ci.yml tests the same zip.
       windows: true
 
-  winget-gate:
-    needs: [cli]
-    runs-on: antimatter-vps-gate
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick windows-x64
-
-  # WINGET, after the release holds the zips it will point at. The first
-  # version is submitted by hand (winget/README.md); every later one is
-  # submitted from here, by wingetcreate, as a pull request from the fork the
-  # token can push to. Without WINGET_TOKEN the job says so and stops: a
-  # release is not failed for a submission nobody configured.
   winget:
     name: submit the new version to winget
-    needs: [cli, winget-gate]
-    runs-on: ${{ needs.winget-gate.outputs.runner }}
+    needs: cli
+    runs-on: windows-latest
     permissions:
       contents: read
     env:
@@ -146,20 +122,10 @@ jobs:
             --urls "$base/rust-fs-erofs-$version-windows-x86_64.zip|x64" "$base/rust-fs-erofs-$version-windows-arm64.zip|arm64" `
             --submit --token $env:WINGET_TOKEN
 
-  publish-gate:
-    needs: ci
-    runs-on: antimatter-vps-gate
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick linux-x64
-
   publish:
     name: publish to crates.io
-    needs: [ci, publish-gate]
-    runs-on: ${{ needs.publish-gate.outputs.runner }}
+    needs: ci
+    runs-on: ubuntu-latest
     environment: release
     # The only job with any write grant, because it is the only one that
     # needs one: an OIDC token for crates.io trusted publishing and for
