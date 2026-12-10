@@ -283,7 +283,7 @@ vars:
   # What `chore siblings` checks out, for its scripts: rust-fs-core #557. A
   # passing tier up to 10% over its output budget warns, and more than 10% over
   # fails. A commit until a release holds it; then FS_CORE_REF again.
-  FS_CORE_SCRIPTS_REF: e033ec9ced4089707fbba0c38d8b19d2d8ae43f0
+  FS_CORE_SCRIPTS_REF: 8363514b6564b271cd72a6c845c91e2e62f7e6d4
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.3.0 is the release with `vm.sh session`, which the test runner runs
   # cargo through so a run ends its use of the VM however it ends; v0.2.0

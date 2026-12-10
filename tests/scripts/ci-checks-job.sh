@@ -32,7 +32,7 @@ done
 plan="needs.changes.outputs.code == 'true'"
 [ "$(grep -cF "needs.changes.outputs.code == 'true'" <<<"$job")" -ge 3 ] || fail "the benchmark's plan is not the one the verdict is told"
 grep -A1 'id: semver' <<<"$job" | grep -q '!cancelled()' || fail "semver does not run after a failure"
-tail -n 8 <<<"$job" | grep -q 'if: ${{ !cancelled() }}' || fail "the verdict does not always run"
+grep -A1 -- '- name: Every check ran and succeeded' <<<"$job" | grep -q 'if: ${{ !cancelled() }}' || fail "the verdict does not always run"
 awk '$0 == "  ci-ok:" {f=1; next} f && /^  [a-z]/ {f=0} f' "$wf" |
   grep '^    needs: .*checks-gate, checks' >/dev/null || fail "ci-ok does not need the job"
 [ "$fails" -eq 0 ] || exit 1

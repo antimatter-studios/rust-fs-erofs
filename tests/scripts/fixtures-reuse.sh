@@ -78,7 +78,9 @@ root = sys.argv[1]
 def steps(path):
     return yaml.safe_load(open(f"{root}/.github/workflows/{path}"))["jobs"]["fixtures"]["steps"]
 ci, main = steps("ci.yml"), steps("fixtures-main.yml")
-assert ci[:-1] == main and "upload-artifact" in ci[-1]["uses"], "the two fixtures jobs differ"
+# ci.yml adds one step, the upload, just before the report that is every job's last.
+assert ci[-1]["name"] == main[-1]["name"] == "Memory the job held", "the report is not last"
+assert ci[:-2] + ci[-1:] == main and "upload-artifact" in ci[-2]["uses"], "the two fixtures jobs differ"
 by = {s.get("name"): s for s in ci}
 key = "${{ steps.key.outputs.key }}"
 assert by["Fixtures built before"]["with"]["key"] == key
