@@ -339,14 +339,11 @@ fn the_release_submits_each_later_version_to_winget() {
         .split("\n  winget:\n")
         .nth(1)
         .expect("release.yml has no winget job");
-    // `cli` IS THE JOB THAT MAKES BOTH ZIPS, and it is the whole
-    // `needs:` list: the `winget-gate` that used to pick its runner is
-    // gone, because a workflow that calls a reusable workflow and also has a
-    // `-gate` job never starts (`startup_failure` on every v0.7.0 run). The
-    // runner is named directly instead, and what this asserts is unchanged:
-    // the job waits for the zips it points at.
+    // `cli` IS THE JOB THAT MAKES BOTH ZIPS. The `-gate` job beside it
+    // picks its runner, and what this asserts is the dependency: the job
+    // waits for the zips it points at before it reads their checksums.
     assert!(
-        job.contains("needs: cli\n"),
+        job.contains("needs: [cli, winget-gate]\n"),
         "the job does not wait for the zips"
     );
     for wanted in [
