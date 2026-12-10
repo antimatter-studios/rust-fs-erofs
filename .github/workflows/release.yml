@@ -53,7 +53,6 @@ jobs:
   # ci.yml, at the tag's commit.
   ci:
     name: branch CI
-    needs: verify-tag
     uses: ./.github/workflows/ci.yml
 
   # THE COMMAND-LINE TOOLS, as a downloadable install prefix, riding the
