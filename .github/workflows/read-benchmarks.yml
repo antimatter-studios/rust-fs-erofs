@@ -26,6 +26,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   # Same erofs-utils v1.9.1 source as the guest oracle in scripts/vm-setup.sh.
   BENCH_EROFS_UTILS_REV: d3fbccba6e409c100843563b416c47cd82c87ca0
 
@@ -67,23 +68,20 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: The rust-fs-core sibling, at chores.yml's pin
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS: the package guard below
+      # is core's one copy, run in place, and it is core's `main` branch.
+      - name: clone rust-fs-core sibling
         run: |
           set -euo pipefail
-          url="$(sed -n 's/^  FS_CORE_URL: *//p' chores.yml)"
-          ref="$(sed -n 's/^  FS_CORE_REF: *//p' chores.yml)"
-          [ -n "$url" ] && [ -n "$ref" ] || { echo "::error::no FS_CORE_URL/FS_CORE_REF in chores.yml" >&2; exit 1; }
-          git init --quiet ../rust-fs-core
-          git -C ../rust-fs-core remote add origin "$url"
-          git -C ../rust-fs-core fetch --quiet --depth 1 origin "$ref"
-          git -C ../rust-fs-core checkout --quiet FETCH_HEAD
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.95.0"
       - name: Install benchmark tools
         run: |
-          bash scripts/ci-ensure-packages.sh build-essential autoconf automake libtool \
+          bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential autoconf automake libtool \
             pkg-config uuid-dev libselinux1-dev liblz4-dev liblzma-dev libzstd-dev \
             zlib1g-dev gh jq pandoc
       - name: Build the pinned EROFS oracle

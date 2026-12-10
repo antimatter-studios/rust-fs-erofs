@@ -127,6 +127,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
   FLTH_SHARED_MEMORY: 2G
@@ -289,9 +290,19 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS (read from there rather
+      # than restated). A sibling is a branch, never a tag and never a
+      # commit. The package guard below is core's one copy, run in place, so
+      # it needs this checkout on disk first.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-ensure-packages.sh build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -330,8 +341,6 @@ jobs:
       # report is given.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -339,6 +348,8 @@ jobs:
         # rust-fs-core (whose scripts run in place) and fs-linux-test-harness, at
         # the refs pinned in chores.yml.
         run: chore siblings
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -385,7 +396,7 @@ jobs:
       - name: The ci-ok truth table
         run: |
           set -euo pipefail
-          command -v jq >/dev/null || bash scripts/ci-ensure-packages.sh jq
+          command -v jq >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" jq
           bash tests/scripts/ci-verdict.sh
           bash tests/scripts/ci-reuse-queue-result.sh
       - name: A signal to scripts/test.sh alone stops the run
@@ -506,15 +517,15 @@ jobs:
           fi
           echo "fixtures used again: $good (${{ steps.key.outputs.key }})"
           echo "good=$good" >> "$GITHUB_OUTPUT"
-      - name: C toolchain for the gated runner
-        if: steps.whole.outputs.good != 'true'
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: steps.whole.outputs.good != 'true' && runner.os != 'Windows'
       - name: chore siblings
         if: steps.whole.outputs.good != 'true'
         run: chore siblings
+      - name: C toolchain for the gated runner
+        if: steps.whole.outputs.good != 'true'
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Upstream virtiofsd 1.14.0
         if: steps.whole.outputs.good != 'true'
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
@@ -585,13 +596,13 @@ jobs:
       # report is given.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -712,13 +723,13 @@ jobs:
       # report is given.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -1128,13 +1139,13 @@ jobs:
       # report is given.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-packages.sh build-essential
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
+      - name: C toolchain for the gated runner
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
