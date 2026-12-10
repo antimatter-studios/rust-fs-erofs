@@ -55,6 +55,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
 
@@ -104,3 +108,8 @@ jobs:
           path: fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 90
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096

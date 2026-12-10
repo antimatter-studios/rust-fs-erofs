@@ -298,9 +298,6 @@ jobs:
           toolchain: 1.95.0
       - name: Every dependency is the newest published release
         run: bash scripts/check-dependencies.sh
-      - name: Report the disk the job read and wrote
-        if: ${{ !cancelled() }}
-        run: bash scripts/report-peak-memory.sh
       - name: Report what the job held
         if: always()
         run: scripts/job-memory.sh report 4096
@@ -548,18 +545,18 @@ jobs:
             fixtures.tar.gz
             fixtures.sha256
           key: ${{ steps.key.outputs.key }}
-      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
-      # one from the run that went wrong. This is the only conditional `run:`
-      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
-      - name: Memory the job held
-        if: always()
-        run: scripts/job-memory.sh report 4096
       - uses: actions/upload-artifact@v4
         with:
           name: fixtures
           path: test-disks/erofs-*.img
           if-no-files-found: error
           retention-days: 7
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   test-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -898,6 +895,10 @@ jobs:
       MSYS: winsymlinks:nativestrict
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: The rust-fs-core sibling, at chores.yml's pin
         run: |
           set -euo pipefail
@@ -975,6 +976,11 @@ jobs:
           name: tier-logs-cli-windows-x86_64
           path: tmp/logs/*.log
           if-no-files-found: error
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   cli-windows-arm64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
@@ -1001,6 +1007,10 @@ jobs:
       MSYS: winsymlinks:nativestrict
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: The rust-fs-core sibling, at chores.yml's pin
         run: |
           set -euo pipefail
@@ -1067,6 +1077,11 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
   # ONE CHECK GATES A MERGE, AND IT STANDS FOR EVERY JOB (#123).
   #
   # Branch protection names checks, and a check is a job name. Naming
@@ -1211,12 +1226,6 @@ jobs:
           name: erofs-lz4hc-benchmark
           path: lz4hc-benchmark.txt
           if-no-files-found: error
-      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
-      # one from the run that went wrong. This is the only conditional `run:`
-      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
-      - name: Memory the job held
-        if: always()
-        run: scripts/job-memory.sh report 4096
       - name: Every check ran and succeeded
         if: ${{ !cancelled() }}
         env:
@@ -1224,6 +1233,12 @@ jobs:
           BENCHMARK: stateless=${{ steps.stateless.outcome }} benchmark=${{ steps.benchmark.outcome }}
           WANTED: ${{ needs.changes.outputs.code == 'true' }}
         run: bash scripts/ci-checks-verdict.sh
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
@@ -1247,6 +1262,10 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Every job ran and succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -1258,3 +1277,8 @@ jobs:
           # by design (scripts/ci-reuse-queue-result.sh).
           REUSE_RUN: ${{ needs.changes.outputs.reuse == 'true' && needs.changes.outputs.reuse_run || '' }}
         run: echo "$NEEDS" | bash scripts/ci-verdict.sh
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096

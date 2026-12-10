@@ -33,6 +33,10 @@ jobs:
     runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v5
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
       - name: compare tag against the manifest
@@ -47,6 +51,11 @@ jobs:
           fi
           echo "tag and Cargo.toml agree on $crate_ver"
 
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
   # THE BRANCH GATE, UNMODIFIED. What stood here was a copy of it: the
   # package install, the virtiofsd action, the VM host setup, the box
   # cache, `chore fixtures`, `chore lint`, `chore test` and the tier
@@ -164,11 +173,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh build-essential
 
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        # This job ran `scripts/ci-install-chore.sh`, which no longer exists
+        # here: the step failed with exit 127 on the first tag that reached
+        # it, and no workflow but this one ever ran it. ci.yml installs chore
+        # through the family's action, and this is that same install.
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@d0e01959e182c9c0690bcb9a1ab4f9e00e30cf11 # v0.5.2
       - name: chore siblings
         run: chore siblings
 
@@ -282,3 +299,8 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" target/package/*.crate --clobber
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096

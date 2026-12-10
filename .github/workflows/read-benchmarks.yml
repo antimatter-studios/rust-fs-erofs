@@ -63,6 +63,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: The rust-fs-core sibling, at chores.yml's pin
         run: |
           set -euo pipefail
@@ -213,6 +217,11 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: tmp/read-benchmarks/docs/
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   deploy:
     needs: [report-gate, report]
