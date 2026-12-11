@@ -81,7 +81,7 @@ jobs:
       attestations: write
     uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@8363514b6564b271cd72a6c845c91e2e62f7e6d4 # v0.5.2
     with:
-      core-ref: v0.5.2
+      core-ref: latest
       toolchain: 1.95.0
       # The Windows zips, windows-x86_64 and windows-arm64, beside the
       # tarballs (#185); the cli-windows job in ci.yml tests the same zip.

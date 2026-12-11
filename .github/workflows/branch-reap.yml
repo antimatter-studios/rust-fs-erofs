@@ -20,4 +20,4 @@ jobs:
       pull-requests: read
     uses: antimatter-studios/rust-fs-core/.github/workflows/branch-reap.yml@9271095beb76dda54729b517e85179883ad851b4 # v0.4.3
     with:
-      core-ref: v0.4.3
+      core-ref: latest
