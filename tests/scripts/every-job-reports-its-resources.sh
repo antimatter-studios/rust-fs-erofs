@@ -46,9 +46,10 @@ for path in sorted(glob.glob('.github/workflows/*.yml')):
         # on this file, `scripts/report-peak-memory.sh` survived in
         # `are-dependency-updated` after the report moved to job-memory.sh.
         # Only this repository's own scripts: a sibling's arrive with its
-        # checkout, so they are not this tree's to have.
+        # checkout, so they are not this tree's to have. `./scripts/` is this
+        # tree's too, and is read as `scripts/` (#418).
         for r in runs:
-            for miss in re.findall(r'(?<![\w./-])scripts/[\w.-]+\.sh', r):
+            for miss in re.findall(r'(?:(?<![\w./-])|(?<![\w./-])\./)(scripts/[\w.-]+\.sh)', r):
                 if not pathlib.Path(miss).is_file() and miss not in bad:
                     bad.append(f'{path} job {name}: runs {miss}, which is not in the tree')
 print('\n'.join(bad))
