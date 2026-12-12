@@ -10,7 +10,7 @@ use crate::common::{dir, file, DiskImage};
 use fs_core::BlockRead;
 use fs_erofs::{BorrowedFilesystem, SliceDevice};
 
-fn fixture() -> Vec<u8> {
+fn fixture() -> (DiskImage, Vec<u8>) {
     let big: Vec<u8> = (0..300_000usize)
         .map(|i| (i * 7 + i / 4093) as u8)
         .collect();
@@ -22,7 +22,8 @@ fn fixture() -> Vec<u8> {
         ]),
         12,
     );
-    image.read(0, image.len() as usize)
+    let bytes = image.read(0, image.len() as usize);
+    (image, bytes)
 }
 
 fn read_all(fs: &BorrowedFilesystem<'_>, path: &str) -> Vec<u8> {
@@ -34,9 +35,9 @@ fn read_all(fs: &BorrowedFilesystem<'_>, path: &str) -> Vec<u8> {
 
 #[test]
 fn an_image_opened_from_a_slice_reads_the_same_as_one_opened_from_a_device() {
-    let bytes = fixture();
+    let (image, bytes) = fixture();
     let borrowed = BorrowedFilesystem::open_slice(&bytes).expect("open from the slice");
-    let owned = DiskImage::from_bytes(&bytes).open();
+    let owned = image.open();
 
     assert_eq!(read_all(&borrowed, "/hello.txt"), b"hello from a slice\n");
     assert_eq!(read_all(&borrowed, "/sub/inner.txt"), b"inner");
@@ -60,7 +61,7 @@ fn an_image_opened_from_a_slice_reads_the_same_as_one_opened_from_a_device() {
 
 #[test]
 fn a_borrowed_device_opens_without_being_owned() {
-    let bytes = fixture();
+    let (_image, bytes) = fixture();
     let device = SliceDevice::new(&bytes);
     let fs = BorrowedFilesystem::open_borrowed(&device).expect("open the borrowed device");
     assert_eq!(read_all(&fs, "/sub/inner.txt"), b"inner");

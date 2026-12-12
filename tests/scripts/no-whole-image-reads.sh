@@ -99,6 +99,8 @@ allowed() {
         "src/primitives.rs device") echo 1 ;;
         # `MemDev` itself, for toys.
         "src/test_device.rs device") echo 1 ;;
+        # The borrowed device over a caller's `&[u8]` (#426): the API itself.
+        "src/fs.rs device") echo 1 ;;
         # A read counter over a toy's device; it holds nothing of its own.
         "src/zmap.rs device") echo 1 ;;
         *) echo 0 ;;
