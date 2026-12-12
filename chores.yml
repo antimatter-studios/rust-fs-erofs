@@ -279,13 +279,13 @@ vars:
   # v0.3.14 supplies the shared bounded single-file export transfer.
   # v0.3.15 supplies the shared tree transfer: TreeSource, TreeMetadata
   # and export_tree, with links and times preserved (#231).
-  FS_CORE_REF: v0.5.2
+  FS_CORE_REF: latest
   # What `chore siblings` checks out, for its scripts: rust-fs-core #557. A
   # passing tier up to 10% over its output budget warns, and more than 10% over
   # fails. It is also where core's scripts/ci-ensure-packages.sh lives, the one
   # copy of the package install every job runs in place, so this names core's
   # `main` branch: a sibling is a branch, never a tag and never a commit.
-  FS_CORE_SCRIPTS_REF: main
+  FS_CORE_SCRIPTS_REF: latest
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.3.0 is the release with `vm.sh session`, which the test runner runs
   # cargo through so a run ends its use of the VM however it ends; v0.2.0
