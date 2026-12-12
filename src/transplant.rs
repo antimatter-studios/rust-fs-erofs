@@ -24,7 +24,7 @@
 
 use crate::decompress::Algorithm;
 use crate::error::{Error, Result};
-use crate::fs::Filesystem;
+use crate::fs::BorrowedFilesystem;
 use crate::inode::Inode;
 use crate::layout::DataLayout;
 use crate::mkfs::Content;
@@ -158,7 +158,7 @@ impl<'a> Transplant<'a> {
     /// zeros; the image taking it stores it uncompressed again.
     ///
     /// The blocks are read from `fs` when the image taking them is built.
-    pub fn of(fs: &'a Filesystem, inode: &Inode) -> Result<Option<Self>> {
+    pub fn of(fs: &'a BorrowedFilesystem<'a>, inode: &Inode) -> Result<Option<Self>> {
         let sb = fs.superblock();
         if !inode.is_regular_file() || inode.size == 0 {
             return Ok(None);
@@ -297,7 +297,7 @@ impl<'a> Transplant<'a> {
     /// A file stored uncompressed, as a stored pcluster for each block of
     /// it: the blocks from its `raw_blkaddr` on, and for `FLAT_INLINE` the
     /// last one from after the inode, as the reader takes them.
-    fn flat(fs: &'a Filesystem, inode: &Inode) -> Result<Option<Self>> {
+    fn flat(fs: &'a BorrowedFilesystem<'a>, inode: &Inode) -> Result<Option<Self>> {
         let sb = fs.superblock();
         let bs = sb.block_size();
         let blocks = inode.size.div_ceil(bs);
@@ -403,7 +403,7 @@ struct Run {
 
 /// The blocks of a file's pclusters, one after another.
 struct PclusterBlocks<'a> {
-    fs: &'a Filesystem,
+    fs: &'a BorrowedFilesystem<'a>,
     runs: std::vec::IntoIter<Run>,
     /// Where the last block of a `FLAT_INLINE` file is, after its inode,
     /// and how many of its bytes are the file's: read after the runs, and
