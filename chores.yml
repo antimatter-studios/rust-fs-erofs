@@ -327,6 +327,8 @@ vars:
   # .github/workflows say @latest too. `chore siblings` and
   # scripts/fixtures-key.sh resolve it to one commit: LINUX_HARNESS_SHA when
   # set (CI sets it from the fixtures key step), else the tag's commit now.
+  # `chore siblings` fetches that commit through refs/tags/latest, never by
+  # its bare id, and fails if the tag does not carry it.
   LINUX_HARNESS_REF: latest
 
 # The harness's consumer tasks, as `chore vm:<task>`. OPTIONAL because the
@@ -434,27 +436,51 @@ tasks:
           fs-linux-test-harness '{{.LINUX_HARNESS_URL}}' '{{.LINUX_HARNESS_REF}}' \
         | while IFS="$(printf '\t')" read -r name url ref; do
             dir="$siblings_root/$name"
-            # A moving tag is resolved to one commit, so the checks below
-            # compare commits and never a stale local copy of the tag.
-            if [ "$name" = fs-linux-test-harness ] && [ "$ref" = latest ]; then
-              ref="${LINUX_HARNESS_SHA:-$(git ls-remote "$url" refs/tags/latest | cut -f1)}"
-              [ -n "$ref" ] || { echo "siblings: cannot resolve $name latest" >&2; exit 1; }
-            fi
+            # THE PIN IS FETCHED BY THE REF IT NAMES, NEVER BY A BARE COMMIT.
+            # A remote that serves its refs but refuses a reachable commit
+            # asked for by id -- a mirror with uploadpack.allowReachableSHA1InWant
+            # off -- answers "upload-pack: not our ref" (rust-fs-core#628). The
+            # pin lands in refs/chore/pin, forced, so the checks below compare
+            # commits and never a stale local copy of a tag. LINUX_HARNESS_SHA
+            # (one harness commit for a whole run, resolved from the tag) is
+            # then proven to be in the tag's history and becomes the pin; one
+            # the tag does not carry fails, naming both, instead of booting a
+            # guest from whatever the tag holds.
+            fetch_pin() {
+              if [ "$ref" = latest ]; then
+                if ! git -C "$dir" fetch --quiet --force origin '+refs/tags/latest:refs/chore/pin'; then
+                  echo "siblings: $name has no refs/tags/latest at $url" >&2
+                  return 1
+                fi
+              else
+                git -C "$dir" fetch --quiet --force origin "$ref:refs/chore/pin" || return 1
+              fi
+              if [ "$name" = fs-linux-test-harness ] && [ "$ref" = latest ] &&
+                 [ -n "${LINUX_HARNESS_SHA:-}" ]; then
+                tagged="$(git -C "$dir" rev-parse --verify 'refs/chore/pin^{commit}')"
+                if ! git -C "$dir" merge-base --is-ancestor "$LINUX_HARNESS_SHA" "$tagged" 2>/dev/null; then
+                  echo "siblings: expected $name at $LINUX_HARNESS_SHA (LINUX_HARNESS_SHA), but refs/tags/latest is $tagged, which does not carry it" >&2
+                  return 1
+                fi
+                git -C "$dir" update-ref refs/chore/pin "$LINUX_HARNESS_SHA"
+              fi
+            }
             # -e, not -d: a worktree's .git is a FILE naming its gitdir, and every
             # working copy here is a worktree, a pinned sibling included.
             if [ ! -e "$dir/.git" ]; then
               echo "siblings: cloning $name at $ref"
               git init --quiet "$dir"
               git -C "$dir" remote add origin "$url"
-              git -C "$dir" fetch --quiet origin "$ref"   # not --depth 1: merge-base needs history
-              git -C "$dir" checkout --quiet FETCH_HEAD
+              fetch_pin || exit 1   # not --depth 1: merge-base needs history
+              git -C "$dir" checkout --quiet --detach 'refs/chore/pin^{commit}'
               continue
             fi
             if [ -n "$(git -C "$dir" status --porcelain)" ]; then
               echo "siblings: $name has uncommitted changes -- refusing to move it." >&2
               exit 1
             fi
-            git -C "$dir" fetch --quiet origin main "$ref"
+            git -C "$dir" fetch --quiet origin main
+            fetch_pin || exit 1
             # THE PIN IS A FLOOR, NOT A TARGET, AND THE SIBLING STAYS ON A BRANCH.
             #
             # One copy of core is shared by every crate on the machine, so a
@@ -469,7 +495,7 @@ tasks:
             # fast-forwarding a main that is already checked out. Anything else
             # is reported for a human.
             current="$(git -C "$dir" rev-parse --abbrev-ref HEAD)"
-            if git -C "$dir" merge-base --is-ancestor "$ref" HEAD; then
+            if git -C "$dir" merge-base --is-ancestor refs/chore/pin HEAD; then
               echo "siblings: $name at or ahead of $ref (on $current)"
             elif [ "$current" = "main" ] && git -C "$dir" merge --ff-only --quiet origin/main 2>/dev/null; then
               echo "siblings: $name fast-forwarded to $(git -C "$dir" rev-parse --short HEAD)"
