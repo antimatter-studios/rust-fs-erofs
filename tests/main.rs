@@ -45,6 +45,7 @@ mod layers_conformance;
 mod layers_kernel;
 mod lz4hc_eof_oracle;
 mod lz4hc_writer;
+mod open_from_slice;
 mod oracle_android;
 mod oracle_compat;
 mod oracle_size_parity;

@@ -109,11 +109,19 @@ impl PclusterCache {
     }
 }
 
-pub struct Filesystem {
+/// An EROFS filesystem over a backing device that lives for `'a`.
+///
+/// Most callers want [`Filesystem`], which is this type over devices that
+/// own their bytes (`'static`). The lifetime is for an image that is
+/// already in memory, such as a memory-mapped file handed around as a
+/// `&[u8]`: [`BorrowedFilesystem::open_slice`] reads it where it is, with
+/// no copy, and the borrow checker keeps the filesystem from outliving the
+/// bytes (#426).
+pub struct BorrowedFilesystem<'a> {
     /// Primary backing device. All metadata reads (superblock, COMPR_CFGS
     /// blob, inodes, xattrs, the device table itself) go through this
     /// device. Data reads with `device_id == 0` also go here.
-    primary: Arc<dyn BlockRead>,
+    primary: Arc<dyn BlockRead + 'a>,
     /// The primary device underneath the metadata cache, for file data
     /// (#69). The same handle as `primary` unless
     /// [`Filesystem::open_with_cache`] put a cache in between.
@@ -124,12 +132,12 @@ pub struct Filesystem {
     /// evicted every metadata block the default cache holds. Directory and
     /// symlink blocks are still read through `primary`: path resolution
     /// re-reads them, and they are what the cache is for.
-    data: Arc<dyn BlockRead>,
+    data: Arc<dyn BlockRead + 'a>,
     /// Extra backing devices for multi-device images. Indexed by
     /// `(device_id - 1)`; a `device_id == k > 0` in a chunkmap or zmap
     /// entry routes to `extras[k - 1]`. Stays empty for
     /// single-device images opened via [`Filesystem::open`].
-    extras: Vec<Arc<dyn BlockRead>>,
+    extras: Vec<Arc<dyn BlockRead + 'a>>,
     sb: Superblock,
     /// Lazily-loaded "packed inode" used when files carry the
     /// `Z_EROFS_ADVISE_FRAGMENT_PCLUSTER` advise bit. The packed
@@ -155,6 +163,63 @@ pub struct Filesystem {
     /// once per block; with the cache they pay once per pcluster.
     /// PLAIN clusters bypass the cache (already a single direct read).
     pcluster_cache: Mutex<PclusterCache>,
+}
+
+/// An EROFS filesystem over devices that own their bytes.
+///
+/// [`Filesystem::open`] takes an `Arc<dyn BlockRead>`, which is
+/// `'static`. To open an image that is borrowed — a `&[u8]` from a memory
+/// map, say — without copying it, use [`BorrowedFilesystem::open_slice`]
+/// or [`BorrowedFilesystem::open_borrowed`].
+pub struct Filesystem(BorrowedFilesystem<'static>);
+
+impl std::ops::Deref for Filesystem {
+    type Target = BorrowedFilesystem<'static>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<Filesystem> for BorrowedFilesystem<'static> {
+    fn from(fs: Filesystem) -> Self {
+        fs.0
+    }
+}
+
+/// A [`BlockRead`] over a borrowed byte slice.
+///
+/// Reads copy out of the slice; the image itself is never copied. Reads
+/// that run past the end fail as [`fs_core::Error::ShortRead`] rather than
+/// being padded, as a real device's would.
+#[derive(Debug, Clone, Copy)]
+pub struct SliceDevice<'a>(pub &'a [u8]);
+
+impl<'a> SliceDevice<'a> {
+    /// A device whose bytes are `bytes`.
+    pub fn new(bytes: &'a [u8]) -> Self {
+        SliceDevice(bytes)
+    }
+}
+
+impl BlockRead for SliceDevice<'_> {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
+        let short = || fs_core::Error::ShortRead {
+            offset,
+            want: buf.len(),
+            got: usize::try_from(offset)
+                .map(|start| self.0.len().saturating_sub(start))
+                .unwrap_or(0),
+        };
+        let start = usize::try_from(offset).map_err(|_| short())?;
+        let end = start.checked_add(buf.len()).ok_or_else(short)?;
+        let src = self.0.get(start..end).ok_or_else(short)?;
+        buf.copy_from_slice(src);
+        Ok(())
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.0.len() as u64
+    }
 }
 
 /// The largest span a physical cluster may decode to.
@@ -279,7 +344,7 @@ impl Filesystem {
         let block_size = 1u64 << sb.blkszbits;
         let cached: Arc<dyn BlockRead> =
             fs_core::CachingDevice::read_only(dev.clone(), block_size, blocks);
-        Self::open_split(cached, dev, Vec::new())
+        BorrowedFilesystem::open_split(cached, dev, Vec::new()).map(Filesystem)
     }
 
     /// Multi-device open. The caller supplies the primary device plus
@@ -297,15 +362,127 @@ impl Filesystem {
         extras: Vec<Arc<dyn BlockRead>>,
     ) -> Result<Self> {
         let data = primary.clone();
-        Self::open_split(primary, data, extras)
+        BorrowedFilesystem::open_split(primary, data, extras).map(Filesystem)
+    }
+
+    // The reader's methods, kept on `Filesystem` itself so the type's public
+    // API is what it was before `BorrowedFilesystem` existed. Each is the
+    // same method on the borrowed reader this wraps.
+
+    /// See [`BorrowedFilesystem::read_device_table`].
+    pub fn read_device_table(&self) -> Result<Vec<superblock::DeviceSlot>> {
+        self.0.read_device_table()
+    }
+    /// See [`BorrowedFilesystem::read_block`].
+    pub fn read_block(&self, device_id: u16, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.0.read_block(device_id, offset, buf)
+    }
+    /// See [`BorrowedFilesystem::with_pcluster_cache_capacity`].
+    pub fn with_pcluster_cache_capacity(self, n: usize) -> Self {
+        Filesystem(self.0.with_pcluster_cache_capacity(n))
+    }
+    /// See [`BorrowedFilesystem::set_pcluster_cache_capacity`].
+    pub fn set_pcluster_cache_capacity(&self, n: usize) {
+        self.0.set_pcluster_cache_capacity(n)
+    }
+    /// See [`BorrowedFilesystem::pcluster_cache_stats`].
+    pub fn pcluster_cache_stats(&self) -> (usize, usize, u64, u64) {
+        self.0.pcluster_cache_stats()
+    }
+    /// See [`BorrowedFilesystem::compr_cfgs`].
+    pub fn compr_cfgs(&self) -> Option<&ComprCfgs> {
+        self.0.compr_cfgs()
+    }
+    /// See [`BorrowedFilesystem::xattr_prefix_dict`].
+    pub fn xattr_prefix_dict(&self) -> Result<&[XattrLongPrefix]> {
+        self.0.xattr_prefix_dict()
+    }
+    /// See [`BorrowedFilesystem::xattrs`].
+    pub fn xattrs(&self, inode: &Inode) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.0.xattrs(inode)
+    }
+    /// See [`BorrowedFilesystem::superblock`].
+    pub fn superblock(&self) -> &Superblock {
+        self.0.superblock()
+    }
+    /// See [`BorrowedFilesystem::root_inode`].
+    pub fn root_inode(&self) -> Result<Inode> {
+        self.0.root_inode()
+    }
+    /// See [`BorrowedFilesystem::read_inode`].
+    pub fn read_inode(&self, nid: u64) -> Result<Inode> {
+        self.0.read_inode(nid)
+    }
+    /// See [`BorrowedFilesystem::read_dir`].
+    pub fn read_dir(&self, inode: &Inode) -> Result<Vec<DirEntry>> {
+        self.0.read_dir(inode)
+    }
+    /// See [`BorrowedFilesystem::lookup`].
+    pub fn lookup(&self, dir: &Inode, name: &[u8]) -> Result<Inode> {
+        self.0.lookup(dir, name)
+    }
+    /// See [`BorrowedFilesystem::lookup_path`].
+    pub fn lookup_path(&self, path: &str) -> Result<Inode> {
+        self.0.lookup_path(path)
+    }
+    /// See [`BorrowedFilesystem::lookup_path_bytes`].
+    pub fn lookup_path_bytes(&self, path: &[u8]) -> Result<Inode> {
+        self.0.lookup_path_bytes(path)
+    }
+    /// See [`BorrowedFilesystem::read_symlink_target`].
+    pub fn read_symlink_target(&self, inode: &Inode) -> Result<Vec<u8>> {
+        self.0.read_symlink_target(inode)
+    }
+    /// See [`BorrowedFilesystem::resolve_path`].
+    pub fn resolve_path(&self, path: &str, follow_symlinks: bool) -> Result<Inode> {
+        self.0.resolve_path(path, follow_symlinks)
+    }
+    /// See [`BorrowedFilesystem::read_file`].
+    pub fn read_file(&self, inode: &Inode, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.0.read_file(inode, offset, buf)
+    }
+}
+
+impl<'a> BorrowedFilesystem<'a> {
+    /// Open an EROFS image held in memory, reading it where it is.
+    ///
+    /// Nothing is copied: the filesystem borrows `bytes` for as long as it
+    /// lives, which the lifetime says, so there is nothing to transmute.
+    /// Otherwise it behaves as [`Filesystem::open`], with one difference:
+    /// it puts no metadata cache in front of the image, because the bytes
+    /// are already in memory and a cache would only copy them again.
+    ///
+    /// The filesystem cannot outlive the bytes it reads:
+    ///
+    /// ```compile_fail
+    /// let fs = {
+    ///     let bytes = vec![0u8; 4096];
+    ///     fs_erofs::BorrowedFilesystem::open_slice(&bytes)
+    /// };
+    /// ```
+    pub fn open_slice(bytes: &'a [u8]) -> Result<Self> {
+        Self::open_device(Arc::new(SliceDevice(bytes)))
+    }
+
+    /// Open an EROFS image on a borrowed device, without a metadata cache.
+    ///
+    /// For a device that is not `'static`; [`Self::open_slice`] is this
+    /// over a `&[u8]`.
+    pub fn open_borrowed(dev: &'a (dyn BlockRead + 'a)) -> Result<Self> {
+        Self::open_device(Arc::new(dev))
+    }
+
+    fn open_device(dev: Arc<dyn BlockRead + 'a>) -> Result<Self> {
+        let data = dev.clone();
+        Self::open_split(dev, data, Vec::new())
     }
 
     /// `primary` serves metadata, `data` serves file contents; they are
     /// the same image, so a read-only split has nothing to keep coherent.
     fn open_split(
-        primary: Arc<dyn BlockRead>,
-        data: Arc<dyn BlockRead>,
-        extras: Vec<Arc<dyn BlockRead>>,
+        primary: Arc<dyn BlockRead + 'a>,
+        data: Arc<dyn BlockRead + 'a>,
+        extras: Vec<Arc<dyn BlockRead + 'a>>,
     ) -> Result<Self> {
         let sb = superblock::read(&*primary)?;
         // Before anything is read on the strength of this superblock: an
@@ -322,7 +499,7 @@ impl Filesystem {
         // read. Errors here propagate (a malformed blob is a hard image
         // error; we'd rather fail open than risk wrong codec params).
         let compr_cfgs = superblock::read_compr_cfgs(&*primary, &sb)?;
-        Ok(Filesystem {
+        Ok(BorrowedFilesystem {
             primary,
             data,
             extras,

@@ -56,7 +56,7 @@ pub use chunked::{ChunkInfo, EROFS_NULL_ADDR};
 pub use decompress::{decompress, decompress_with_config, Algorithm};
 pub use dir::{DirEntry, EROFS_DIRENT_SIZE};
 pub use error::{Error, Result};
-pub use fs::Filesystem;
+pub use fs::{BorrowedFilesystem, Filesystem, SliceDevice};
 pub use inode::{FileType, Inode};
 pub use layout::{DataLayout, InodeFormat, InodeVersion};
 pub use superblock::{
