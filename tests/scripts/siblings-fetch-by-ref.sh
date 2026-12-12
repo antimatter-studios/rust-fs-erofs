@@ -18,7 +18,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CHORES="$REPO/chores.yml"
 
 fails=0
-ok()   { echo "ok $*"; }
+# Quiet on success: test:scripts has an output budget, and a guard that
+# prints a line per check spends it. A failure prints what failed.
+ok()   { :; }
 fail() { echo "not ok $*" >&2; fails=$((fails + 1)); }
 
 sandbox="$(mktemp -d)"
@@ -99,7 +101,6 @@ out="$(run LINUX_HARNESS_SHA="$side")"; rc=$?
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "$side" &&
    printf '%s' "$out" | grep -q "$tagged"; then
     ok "a commit refs/tags/latest does not carry fails naming the expected and the tagged commit"
-    printf "%s\n" "$out" | grep "^siblings: expected" | sed "s/^/    /"
 else
     fail "a commit refs/tags/latest does not carry fails naming both $side and $tagged (rc=$rc): $out"
 fi
