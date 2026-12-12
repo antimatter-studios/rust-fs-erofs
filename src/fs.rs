@@ -171,7 +171,20 @@ pub struct BorrowedFilesystem<'a> {
 /// `'static`. To open an image that is borrowed — a `&[u8]` from a memory
 /// map, say — without copying it, use [`BorrowedFilesystem::open_slice`]
 /// or [`BorrowedFilesystem::open_borrowed`].
-pub type Filesystem = BorrowedFilesystem<'static>;
+pub struct Filesystem(BorrowedFilesystem<'static>);
+
+impl std::ops::Deref for Filesystem {
+    type Target = BorrowedFilesystem<'static>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<Filesystem> for BorrowedFilesystem<'static> {
+    fn from(fs: Filesystem) -> Self {
+        fs.0
+    }
+}
 
 /// A [`BlockRead`] over a borrowed byte slice.
 ///
@@ -331,7 +344,7 @@ impl Filesystem {
         let block_size = 1u64 << sb.blkszbits;
         let cached: Arc<dyn BlockRead> =
             fs_core::CachingDevice::read_only(dev.clone(), block_size, blocks);
-        Self::open_split(cached, dev, Vec::new())
+        BorrowedFilesystem::open_split(cached, dev, Vec::new()).map(Filesystem)
     }
 
     /// Multi-device open. The caller supplies the primary device plus
@@ -349,7 +362,84 @@ impl Filesystem {
         extras: Vec<Arc<dyn BlockRead>>,
     ) -> Result<Self> {
         let data = primary.clone();
-        Self::open_split(primary, data, extras)
+        BorrowedFilesystem::open_split(primary, data, extras).map(Filesystem)
+    }
+
+    // The reader's methods, kept on `Filesystem` itself so the type's public
+    // API is what it was before `BorrowedFilesystem` existed. Each is the
+    // same method on the borrowed reader this wraps.
+
+    /// See [`BorrowedFilesystem::read_device_table`].
+    pub fn read_device_table(&self) -> Result<Vec<superblock::DeviceSlot>> {
+        self.0.read_device_table()
+    }
+    /// See [`BorrowedFilesystem::read_block`].
+    pub fn read_block(&self, device_id: u16, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.0.read_block(device_id, offset, buf)
+    }
+    /// See [`BorrowedFilesystem::with_pcluster_cache_capacity`].
+    pub fn with_pcluster_cache_capacity(self, n: usize) -> Self {
+        Filesystem(self.0.with_pcluster_cache_capacity(n))
+    }
+    /// See [`BorrowedFilesystem::set_pcluster_cache_capacity`].
+    pub fn set_pcluster_cache_capacity(&self, n: usize) {
+        self.0.set_pcluster_cache_capacity(n)
+    }
+    /// See [`BorrowedFilesystem::pcluster_cache_stats`].
+    pub fn pcluster_cache_stats(&self) -> (usize, usize, u64, u64) {
+        self.0.pcluster_cache_stats()
+    }
+    /// See [`BorrowedFilesystem::compr_cfgs`].
+    pub fn compr_cfgs(&self) -> Option<&ComprCfgs> {
+        self.0.compr_cfgs()
+    }
+    /// See [`BorrowedFilesystem::xattr_prefix_dict`].
+    pub fn xattr_prefix_dict(&self) -> Result<&[XattrLongPrefix]> {
+        self.0.xattr_prefix_dict()
+    }
+    /// See [`BorrowedFilesystem::xattrs`].
+    pub fn xattrs(&self, inode: &Inode) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.0.xattrs(inode)
+    }
+    /// See [`BorrowedFilesystem::superblock`].
+    pub fn superblock(&self) -> &Superblock {
+        self.0.superblock()
+    }
+    /// See [`BorrowedFilesystem::root_inode`].
+    pub fn root_inode(&self) -> Result<Inode> {
+        self.0.root_inode()
+    }
+    /// See [`BorrowedFilesystem::read_inode`].
+    pub fn read_inode(&self, nid: u64) -> Result<Inode> {
+        self.0.read_inode(nid)
+    }
+    /// See [`BorrowedFilesystem::read_dir`].
+    pub fn read_dir(&self, inode: &Inode) -> Result<Vec<DirEntry>> {
+        self.0.read_dir(inode)
+    }
+    /// See [`BorrowedFilesystem::lookup`].
+    pub fn lookup(&self, dir: &Inode, name: &[u8]) -> Result<Inode> {
+        self.0.lookup(dir, name)
+    }
+    /// See [`BorrowedFilesystem::lookup_path`].
+    pub fn lookup_path(&self, path: &str) -> Result<Inode> {
+        self.0.lookup_path(path)
+    }
+    /// See [`BorrowedFilesystem::lookup_path_bytes`].
+    pub fn lookup_path_bytes(&self, path: &[u8]) -> Result<Inode> {
+        self.0.lookup_path_bytes(path)
+    }
+    /// See [`BorrowedFilesystem::read_symlink_target`].
+    pub fn read_symlink_target(&self, inode: &Inode) -> Result<Vec<u8>> {
+        self.0.read_symlink_target(inode)
+    }
+    /// See [`BorrowedFilesystem::resolve_path`].
+    pub fn resolve_path(&self, path: &str, follow_symlinks: bool) -> Result<Inode> {
+        self.0.resolve_path(path, follow_symlinks)
+    }
+    /// See [`BorrowedFilesystem::read_file`].
+    pub fn read_file(&self, inode: &Inode, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.0.read_file(inode, offset, buf)
     }
 }
 

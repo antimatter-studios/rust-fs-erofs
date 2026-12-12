@@ -7,5 +7,5 @@
   lifetime on `BorrowedFilesystem<'a>`, so no `unsafe` transmute is needed.
   `BorrowedFilesystem::open_borrowed` does the same for any borrowed
   `BlockRead`, and `SliceDevice<'a>` is the `BlockRead` over a slice.
-  `Filesystem` is now `BorrowedFilesystem<'static>`, and `Filesystem::open`
-  is unchanged.
+  `Filesystem` is still its own type with the same methods and `open`
+  unchanged; it wraps `BorrowedFilesystem<'static>`, which it dereferences to.
