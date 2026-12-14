@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: AntimatterStudios.rust-fs-erofs
+PackageVersion: 0.7.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: bin\rust-fs-erofs.exe
+    PortableCommandAlias: rust-fs-erofs
+  - RelativeFilePath: bin\fs.erofs.exe
+    PortableCommandAlias: fs.erofs
+  - RelativeFilePath: bin\mkfs.erofs.exe
+    PortableCommandAlias: mkfs.erofs
+Commands:
+  - rust-fs-erofs
+  - fs.erofs
+  - mkfs.erofs
+ReleaseDate: 2026-12-10
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/antimatter-studios/rust-fs-erofs/releases/download/v0.7.0/rust-fs-erofs-0.7.0-windows-x86_64.zip
+    InstallerSha256: 7E5287A005061301FEAB05BAD3543995210F27CEF908E0B70732B531758C8E8B
+  - Architecture: arm64
+    InstallerUrl: https://github.com/antimatter-studios/rust-fs-erofs/releases/download/v0.7.0/rust-fs-erofs-0.7.0-windows-arm64.zip
+    InstallerSha256: 11FE2C8B53CFCB0B3B6BB4C80AA31736EAF7E4717DC3DC558F869AB42C52B2E7
+ManifestType: installer
+ManifestVersion: 1.12.0
