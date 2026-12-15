@@ -1080,6 +1080,10 @@ tasks:
     # it cannot see, is at the top of the script. No `sources:` on purpose --
     # the baseline is the registry, which moves without this tree changing,
     # so a fingerprint would call a stale answer up to date.
+    # EROFS 0.7.0 shipped with Core 0.5.2 in Cargo.lock. Its broad Core
+    # requirement can select a release that gates the device ABI behind
+    # `ffi`, which that published manifest does not enable. Build the
+    # published baseline with the lockfile it shipped (rust-fs-core#646).
     #
     # THE BUDGET is rust-fs-ext4's measurement of the same script: 11 lines /
     # 489 bytes passing with the baseline's rustdoc cached, one line more when
@@ -1087,7 +1091,7 @@ tasks:
     # room for a warning block without hiding a flood. No floor: it is one
     # check, not a suite.
     cmds:
-      - '../rust-fs-core/scripts/tier.sh semver semver 40 4000 -- bash ../rust-fs-core/scripts/semver-check.sh'
+      - 'SEMVER_CHECK_LOCKED_BASELINE=1 ../rust-fs-core/scripts/tier.sh semver semver 40 4000 -- bash ../rust-fs-core/scripts/semver-check.sh'
 
   check:ci-gate:
     desc: The one required check stands for every job in ci.yml
