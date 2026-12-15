@@ -31,12 +31,13 @@ version and manifest version.
 
 1. Tag the release. `release.yml` attaches
    `rust-fs-erofs-<X.Y.Z>-windows-{x86_64,arm64}.zip` and attests them.
-2. Write the directory from the published release:
-   `scripts/winget-manifests.sh <X.Y.Z>`. It copies the newest `v<X.Y.Z>/`,
-   sets `PackageVersion`, `ReleaseDate` and the URLs, and takes each
-   `InstallerSha256` from the release asset digests. It refuses while the
-   release or either zip is missing, so no placeholder hash is committed.
-   Run `cargo test --test integration winget` and commit the directory.
+2. With `gh` and Python 3 installed, write the directory from the published release:
+   `scripts/winget-manifests.sh <X.Y.Z>`. It uses the preceding version's
+   manifests, sets `PackageVersion`, `ReleaseDate` and the URLs, and takes
+   each `InstallerSha256` from the release asset digests. If the target
+   directory exists, the command compares the generated manifests with it
+   and reports any difference. Run `cargo test --test integration winget`
+   and commit the generated directory for a new release.
 
 Later versions are submitted by the `winget` job in `release.yml`, with
 `wingetcreate update`, from the fork the organisation's `WINGET_TOKEN`
