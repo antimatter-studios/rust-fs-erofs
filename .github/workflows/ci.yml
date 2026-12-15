@@ -131,6 +131,7 @@ env:
   CARGO_TERM_COLOR: always
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
   FLTH_SHARED_MEMORY: 2G
+  FLTH_ENGINE: qemu
   # Declare conditional jobs to core's static ci-gate contract. This permits
   # their scheduling condition only -- a change to documentation alone skips
   # the jobs that boot the VM or read its fixtures, and every job but changes
@@ -532,16 +533,9 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
+      - name: Set up KVM and QEMU
         if: steps.whole.outputs.good != 'true'
-        id: vm-host
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        if: steps.whole.outputs.good != 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore fixtures
         if: steps.whole.outputs.good != 'true'
         run: chore fixtures
@@ -624,14 +618,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: Set up KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore tools
         run: chore tools
       - uses: actions/download-artifact@v4
@@ -839,14 +827,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: Set up KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: The guest boots, and its tooling answers
         run: chore guest-smoke
       - name: Keep the tier logs
