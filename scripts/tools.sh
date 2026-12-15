@@ -25,7 +25,7 @@
 #                contents look like a job key are all ordinary YAML that a
 #                line scan reads wrongly. The module is not a binary, so
 #                `command -v` cannot see it and it is checked separately
-#   the VM       Vagrant, QEMU and KVM/HVF — checked by the harness
+#   the VM       QEMU and KVM/HVF — checked by the harness
 #                itself (../fs-linux-test-harness/scripts/host-tools.sh,
 #                also `chore vm:host:check`), which knows what it needs
 #                on each platform

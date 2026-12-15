@@ -31,6 +31,7 @@ concurrency:
 env:
   CI_APT_WRAPPER: sudo
   FLTH_SHARED_MEMORY: 2G
+  FLTH_ENGINE: qemu
 
 jobs:
   gate:
@@ -109,16 +110,9 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
+      - name: Set up KVM and QEMU
         if: steps.whole.outputs.good != 'true'
-        id: vm-host
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        if: steps.whole.outputs.good != 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore fixtures
         if: steps.whole.outputs.good != 'true'
         run: chore fixtures

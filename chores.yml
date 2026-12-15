@@ -33,7 +33,7 @@ chore_min_version: 0.10.0
 #   chore siblings     check out ../rust-fs-core and ../fs-linux-test-harness
 #                      at their pinned refs
 #   chore tools        install and verify what the HOST needs: python3, and
-#                      the VM (Vagrant, QEMU, KVM/HVF). NOT erofs-utils
+#                      the VM (QEMU and KVM/HVF). NOT erofs-utils
 #   chore fixtures     build test-disks/erofs-*.img — mkfs.erofs-made, so in
 #                      the harness VM (vm:*)
 #   chore test:unit    tests that need no tool, no fixture and no VM
@@ -161,7 +161,7 @@ chore_min_version: 0.10.0
 #                                                   a fresh box, the erofs-utils
 #                                                   source build and a full
 #                                                   in-guest build, 695s. ~28%,
-#                                                   because vagrant's boot
+#                                                   because guest boot
 #                                                   retries ("Connection reset.
 #                                                   Retrying...") are noise this
 #                                                   repository does not control.
@@ -298,8 +298,7 @@ vars:
   # v0.6.1: the VM-free suite runs no real `sync` on the host (harness #191), so
   # this repository's script guards over the stub engine stop flushing the
   # machine's disks, and suites can share one guest
-  # (harness #153). A macOS host now needs vagrant-notify-forwarder-christhomas
-  # 0.7.7 or newer, which `chore vm:host:check` says (harness #164).
+  # (harness #153).
   # v0.6.2: an apt-get attempt after a stall moves to another Ubuntu mirror
   # (harness #204). On v0.6.1 the x86_64 job's QEMU install stalled on all
   # three attempts at one mirror and failed merge-queue runs 42809592787 and

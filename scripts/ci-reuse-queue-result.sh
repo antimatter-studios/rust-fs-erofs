@@ -18,7 +18,7 @@
 #     tree holds .github/workflows/ci.yml, so the workflow file is the same
 #     too, and the run's `path` must be that file. Never "close enough";
 #   * this push changes nothing a cache saved from main is keyed on:
-#     Cargo.lock, chores.yml (the harness ref, which picks the Vagrant box),
+#     Cargo.lock, chores.yml (which names the harness ref),
 #     or an `actions/cache` step of this workflow (any other change to
 #     ci.yml is fine). Main is the only cache scope every pull request and
 #     queue branch can read, so a push that changes a key runs in full and
