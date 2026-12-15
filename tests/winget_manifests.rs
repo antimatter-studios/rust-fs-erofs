@@ -229,6 +229,7 @@ fn manifests(tag: &str) -> [String; 3] {
 /// preceding manifests using the metadata returned by GitHub.
 #[test]
 fn the_winget_writer_reproduces_the_published_v070_manifests() {
+    use fs_erofs_test_support::read_small_file;
     use std::{fs, process::Command};
 
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -287,7 +288,7 @@ fn the_winget_writer_reproduces_the_published_v070_manifests() {
         "writer accepted a differing manifest"
     );
     assert_eq!(
-        fs::read(&installer).expect("read differing manifest"),
+        read_small_file(&installer),
         b"changed\n",
         "writer overwrote a differing manifest",
     );
@@ -306,8 +307,8 @@ fn the_winget_writer_reproduces_the_published_v070_manifests() {
     for name in committed {
         let rel = Path::new("winget/v0.7.0").join(name);
         assert_eq!(
-            fs::read(root.join(&rel)).expect("read generated manifest"),
-            fs::read(repo.join(&rel)).expect("read committed manifest"),
+            read_small_file(root.join(&rel)),
+            read_small_file(repo.join(&rel)),
             "{} differs from the committed bytes",
             rel.display(),
         );
