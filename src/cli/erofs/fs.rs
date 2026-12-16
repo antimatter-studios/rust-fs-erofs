@@ -339,6 +339,16 @@ fn command() -> Cmd {
                 ),
         )
         .subcommand(
+            Cmd::new("streams")
+                .about("Refused: EROFS has no named data streams")
+                .arg(mutation_path())
+                .after_help(
+                    "Examples:\n  fs.erofs rootfs.erofs streams /data.bin\n\n\
+                     Answers `EROFS has no named data streams` (exit 3) before opening \
+                     the image.",
+                ),
+        )
+        .subcommand(
             Cmd::new("resize")
                 .about("Refused: EROFS is read-only")
                 .arg(Arg::new("size").value_name("SIZE").required(true))
@@ -470,6 +480,11 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         | "resize" => Err(CliError::refused(format!(
             "{verb}: {READ_ONLY}; build a new image with mkfs.erofs instead"
         ))),
+        // EROFS stores one data stream per inode, so there is nothing to list:
+        // refused as a capability the format lacks, before the image is opened.
+        "streams" => Err(CliError::refused(
+            "streams: EROFS has no named data streams".to_string(),
+        )),
         other => unreachable!("clap knows no verb {other}"),
     }
 }

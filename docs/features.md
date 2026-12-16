@@ -122,6 +122,7 @@ would hide a removal that was really a regression to fix.
 | C ABI paths as bytes, not UTF-8 | Supported | 0.3.0 (#148) | | `capi_read.rs` |
 | `fs.erofs` `ls`, `read`, `get`/`info` (`--features cli`) | Supported | 0.3.0 | | `cli_fs.rs`, `cli_fs_oracle.rs`, `cli_fs_kernel.rs` |
 | `fs.erofs` `write`, `mkdir`, `set`, `resize` | Refused: "EROFS is read-only" (exit 3) | 0.3.0 | | `tests/cli/test-fs.sh` |
+| `fs.erofs` `streams` | Refused: "EROFS has no named data streams" (exit 3) | unreleased (#437) | | `cli_fs.rs` |
 | `rust-fs-erofs doctor`, man pages, shell completions | Supported | 0.3.0 | | `cli_dispatch.rs`, `cli_docs.rs` |
 | Release tarballs: darwin-arm64, linux-x86_64 | Supported | 0.3.0 | | `release_attestation.rs` |
 | Release zips for Windows: windows-x86_64, windows-arm64, each dotted name a copy of `rust-fs-erofs.exe` | Supported | 0.4.1 (#185) | | `release_attestation.rs` |
