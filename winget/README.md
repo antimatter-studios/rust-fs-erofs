@@ -46,9 +46,12 @@ at all (#281), so the first version is submitted by hand.
 
 ## The first submission (#281)
 
-The package is not in winget-pkgs yet. The first version to register is
-0.7.0. Once `winget/v0.7.0/` is on `main` (step 2 above), the owner runs,
-on Windows, from a checkout of `main`:
+The first version to register is 0.7.0. From the repository root, run
+`scripts/winget-manifests.sh 0.7.0` to confirm that the published release
+metadata reproduces the three committed manifests byte for byte.
+
+The owner validates the manifests on Windows from a checkout of `main`.
+After validation succeeds, submit them using the organisation's fork.
 
 ```powershell
 winget validate --manifest .\winget\v0.7.0\
@@ -57,5 +60,7 @@ wingetcreate submit --token <a GitHub token for the org's winget-pkgs fork> .\wi
 
 `wingetcreate submit` opens the pull request in microsoft/winget-pkgs from
 that fork, as was done for AntimatterStudios.ext4-win-driver
-(microsoft/winget-pkgs#371874). When it merges, every later release's
-`winget` job submits by itself.
+(microsoft/winget-pkgs#371874). When it merges, link the submission in
+[#281](https://github.com/antimatter-studios/rust-fs-erofs/issues/281).
+The next tagged release's `winget` job should submit the update for both
+x86_64 and ARM64. Link that successful job in the issue as well.

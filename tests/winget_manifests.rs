@@ -315,6 +315,58 @@ fn the_winget_writer_reproduces_the_published_v070_manifests() {
     }
 }
 
+/// An uploaded asset without a published digest cannot be used to write
+/// even a partial set of manifests for a new release.
+#[test]
+fn the_winget_writer_refuses_an_asset_without_a_digest() {
+    use std::{fs, process::Command};
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let scratch = tempfile::tempdir().expect("create isolated winget tree");
+    let root = scratch.path();
+    let script = "scripts/winget-manifests.sh";
+    fs::create_dir(root.join("scripts")).expect("create scripts directory");
+    fs::copy(repo.join(script), root.join(script)).expect("copy winget writer");
+    let previous = "winget/v0.5.1";
+    fs::create_dir_all(root.join(previous)).expect("create preceding manifest directory");
+    for entry in fs::read_dir(repo.join(previous)).expect("read preceding manifests") {
+        let entry = entry.expect("read manifest entry");
+        fs::copy(entry.path(), root.join(previous).join(entry.file_name())).expect("copy manifest");
+    }
+
+    let gh_stub = root.join("gh-stub.bash");
+    fs::write(
+        &gh_stub,
+        r#"gh() {
+    [[ "$*" == "release view v0.7.0 -R antimatter-studios/rust-fs-erofs --json publishedAt,assets" ]] || return 1
+    cat <<'JSON'
+{
+  "publishedAt": "2026-12-10T14:19:29Z",
+  "assets": [
+    {"name": "rust-fs-erofs-0.7.0-windows-x86_64.zip", "digest": "sha256:7e5287a005061301feab05bad3543995210f27cef908e0b70732b531758c8e8b"},
+    {"name": "rust-fs-erofs-0.7.0-windows-arm64.zip", "digest": null}
+  ]
+}
+JSON
+}
+"#,
+    )
+    .expect("write gh stub");
+    let result = Command::new("bash")
+        .current_dir(root)
+        .args([script, "0.7.0"])
+        .env("BASH_ENV", &gh_stub)
+        .output()
+        .expect("run winget writer");
+    assert!(!result.status.success(), "writer accepted a null digest");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("no unique SHA-256 digest for rust-fs-erofs-0.7.0-windows-arm64.zip"),
+        "{stderr}"
+    );
+    assert!(!root.join("winget/v0.7.0").exists());
+}
+
 /// Every winget/ directory describes its tag's release zips as the
 /// commands the zip holds.
 #[test]
