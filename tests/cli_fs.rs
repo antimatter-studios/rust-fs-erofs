@@ -194,6 +194,15 @@ fn every_verb_that_would_change_the_image_is_refused_as_read_only() {
 }
 
 #[test]
+fn streams_is_refused_as_a_capability_the_filesystem_lacks() {
+    let (img, image) = image();
+    let before = snapshot_image(image.path());
+    let err = refused(&run(&img, &["streams", "/hello.txt"]), 3);
+    assert!(err.contains("no named data streams"), "{err}");
+    assert_image_unchanged(&img, &before, "a refused streams changed the image");
+}
+
+#[test]
 fn write_atomic_is_refused_before_opening_the_image() {
     let scratch = ScratchDir::new("write-atomic");
     let (_, image) = image();

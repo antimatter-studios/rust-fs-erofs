@@ -233,7 +233,9 @@ A result is JSON on stdout (`--text` for people); a failure is `{"error": "...",
 and `resize SIZE [--force]`. Every mutation answers "EROFS is read-only"
 with status 3 and nothing on stdout, before opening the image or reading
 stdin, even for a missing or invalid image. Build a new image with
-`mkfs.erofs` instead. `--at` is a position inside a file; `--offset` remains
+`mkfs.erofs` instead. `streams PATH` answers "EROFS has no named data
+streams" the same way: status 3, nothing on stdout, the image untouched.
+`--at` is a position inside a file; `--offset` remains
 the filesystem's byte offset inside the image. Byte counts accept unsigned
 64-bit integers; missing operands and invalid numbers are usage errors
 (status 2). Every verb's help includes an example.
