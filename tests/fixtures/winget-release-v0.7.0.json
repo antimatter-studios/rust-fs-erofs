@@ -1,0 +1,13 @@
+{
+  "assets": [
+    {
+      "digest": "sha256:11fe2c8b53cfcb0b3b6bb4c80aa31736eaf7e4717dc3dc558f869ab42c52b2e7",
+      "name": "rust-fs-erofs-0.7.0-windows-arm64.zip"
+    },
+    {
+      "digest": "sha256:7e5287a005061301feab05bad3543995210f27cef908e0b70732b531758c8e8b",
+      "name": "rust-fs-erofs-0.7.0-windows-x86_64.zip"
+    }
+  ],
+  "publishedAt": "2026-12-10T14:19:29Z"
+}

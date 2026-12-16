@@ -31,12 +31,13 @@ version and manifest version.
 
 1. Tag the release. `release.yml` attaches
    `rust-fs-erofs-<X.Y.Z>-windows-{x86_64,arm64}.zip` and attests them.
-2. Write the directory from the published release:
-   `scripts/winget-manifests.sh <X.Y.Z>`. It copies the newest `v<X.Y.Z>/`,
-   sets `PackageVersion`, `ReleaseDate` and the URLs, and takes each
-   `InstallerSha256` from the release asset digests. It refuses while the
-   release or either zip is missing, so no placeholder hash is committed.
-   Run `cargo test --test integration winget` and commit the directory.
+2. With `gh` and Python 3 installed, write the directory from the published release:
+   `scripts/winget-manifests.sh <X.Y.Z>`. It uses the preceding version's
+   manifests, sets `PackageVersion`, `ReleaseDate` and the URLs, and takes
+   each `InstallerSha256` from the release asset digests. If the target
+   directory exists, the command compares the generated manifests with it
+   and reports any difference. Run `cargo test --test integration winget`
+   and commit the generated directory for a new release.
 
 Later versions are submitted by the `winget` job in `release.yml`, with
 `wingetcreate update`, from the fork the organisation's `WINGET_TOKEN`
@@ -45,9 +46,12 @@ at all (#281), so the first version is submitted by hand.
 
 ## The first submission (#281)
 
-The package is not in winget-pkgs yet. The first version to register is
-0.7.0. Once `winget/v0.7.0/` is on `main` (step 2 above), the owner runs,
-on Windows, from a checkout of `main`:
+The first version to register is 0.7.0. From the repository root, run
+`scripts/winget-manifests.sh 0.7.0` to confirm that the published release
+metadata reproduces the three committed manifests byte for byte.
+
+The owner validates the manifests on Windows from a checkout of `main`.
+After validation succeeds, submit them using the organisation's fork.
 
 ```powershell
 winget validate --manifest .\winget\v0.7.0\
@@ -56,5 +60,7 @@ wingetcreate submit --token <a GitHub token for the org's winget-pkgs fork> .\wi
 
 `wingetcreate submit` opens the pull request in microsoft/winget-pkgs from
 that fork, as was done for AntimatterStudios.ext4-win-driver
-(microsoft/winget-pkgs#371874). When it merges, every later release's
-`winget` job submits by itself.
+(microsoft/winget-pkgs#371874). When it merges, link the submission in
+[#281](https://github.com/antimatter-studios/rust-fs-erofs/issues/281).
+The next tagged release's `winget` job should submit the update for both
+x86_64 and ARM64. Link that successful job in the issue as well.
