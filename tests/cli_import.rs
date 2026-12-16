@@ -81,7 +81,12 @@ fn stdin_offset_and_every_image_byte_survive_import_refusal() {
     let source = root.join("stdin");
     std::fs::write(&source, pattern(2 << 20, 88)).unwrap();
     let mut input = File::open(&source).unwrap();
-    for flags in [&[][..], &["--replace"][..], &["--text"][..]] {
+    for flags in [
+        &[][..],
+        &["--replace"][..],
+        &["--verify"][..],
+        &["--text"][..],
+    ] {
         let mut cmd = import(&target, Path::new("-"));
         cmd.args(flags).stdin(input.try_clone().unwrap());
         refused_as(bounded(cmd), flags.contains(&"--text"));
@@ -101,6 +106,11 @@ fn refusal_precedes_source_and_image_validation() {
         for source in [&source, &root, &absent] {
             let mut cmd = import(target, source);
             cmd.args(["--replace", "--offset", "18446744073709551615"]);
+            refused(bounded(cmd));
+            // The writable drivers' import takes --verify; the read-only
+            // leg of a cross-driver transfer passes the same flags (#439).
+            let mut cmd = import(target, source);
+            cmd.arg("--verify");
             refused(bounded(cmd));
         }
     }
@@ -148,7 +158,12 @@ fn an_image_fifo_without_a_writer_is_never_opened() {
 
 #[test]
 fn missing_import_operands_remain_usage_errors() {
-    for args in [&["import"][..], &["import", "-"][..]] {
+    for args in [
+        &["import"][..],
+        &["import", "-"][..],
+        &["import", "--verify"][..],
+        &["import", "--no-such-option", "-", "/new"][..],
+    ] {
         let out = tool("fs.erofs")
             .arg("missing.erofs")
             .args(args)
