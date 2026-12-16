@@ -3767,6 +3767,24 @@ fn every_manifest_takes_rust_fs_core_as_a_range_and_not_by_path() {
     );
 }
 
+/// A downstream build may resolve Core without either checked-in lockfile.
+#[test]
+fn core_requirements_bound_fresh_resolution_to_a_compatible_release() {
+    let root = manifest_dir();
+    for rel in ["Cargo.toml", "fuzz/Cargo.toml"] {
+        let declared = am_fs_core_versions_declared(&read_or_panic(&root.join(rel)));
+        let [(_, version)] = declared.as_slice() else {
+            panic!("{rel} must declare one rust-fs-core version: {declared:?}");
+        };
+        let lower_bound = version.strip_prefix('^').unwrap_or(version);
+        assert!(
+            as_version(lower_bound).as_deref() == Some(lower_bound),
+            "{rel} has rust-fs-core requirement {version:?}; use a compatible release \
+             range such as \"0.7.0\" so a fresh resolution cannot cross into a breaking minor release"
+        );
+    }
+}
+
 /// The oldest `rust-fs-core` release that carries the shared tree
 /// transfer: `TreeSource`, `TreeMetadata` and `export_tree`, with links
 /// and times preserved.

@@ -26,9 +26,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rust-fs-erofs = { path = ".." }
-# By exact version, as in the parent crate; a local path override goes in
-# a gitignored .cargo/config.toml `[patch.crates-io]`, never here.
-rust-fs-core = { version = "0", features = ["layers"] }
+# Match the parent crate's compatible version range so both use the same
+# Core types. Put local overrides in a gitignored .cargo/config.toml.
+rust-fs-core = { version = "0.7.1", features = ["layers"] }
 
 [[bin]]
 name = "image"
