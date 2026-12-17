@@ -139,6 +139,9 @@ saphyr = "0.4"
 # produced. MIT/Apache-2.0, pure Rust. Dev-only.
 sha2 = "0.11"
 xattr = "1.6.1"
+# TOML parser for tests/ffi_is_opt_in.rs, which reads this manifest's
+# features rather than scanning its text (#444). MIT OR Apache-2.0.
+toml = "1.1.5"
 
 [[test]]
 name = "integration"

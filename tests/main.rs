@@ -33,6 +33,7 @@ mod damaged_images_kernel;
 mod data_bypasses_metadata_cache;
 mod dirblkbits;
 mod feature_bits_oracle;
+mod ffi_is_opt_in;
 mod fixture_matrix;
 mod fuzz_decoders;
 mod hardlink_oracle;
