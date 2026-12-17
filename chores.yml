@@ -994,7 +994,9 @@ tasks:
       # rustup answers "up to date" without touching the network when it is.
       # It runs here rather than in the consumer because the triple is ours.
       - 'rustup target add {{.TRIPLE}}'
-      - 'cargo build --release --target {{.TRIPLE}}'
+      # `ffi`: the C ABI is opt-in (#444); without it the archive has no
+      # entry points at all.
+      - 'cargo build --release --target {{.TRIPLE}} --features ffi'
       - 'mkdir -p "{{.OUT}}/include"'
       # From where cargo built it, which only cargo can say: ./target,
       # CARGO_TARGET_DIR (which may be relative), or build.target-dir in a
@@ -1005,6 +1007,8 @@ tasks:
         target_dir="$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
         cp "$target_dir/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a" "{{.OUT}}/lib{{.LIBNAME}}.a"
       - 'cp include/{{.LIBNAME}}.h "{{.OUT}}/include/{{.LIBNAME}}.h"'
+      # The C ABI is in the library that was BUILT, not only in the header (#444).
+      - 'bash scripts/check-c-abi-symbols.sh "{{.OUT}}/lib{{.LIBNAME}}.a" include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
       # Shipping fs_core.h is ours: the header we emit #includes it, so a
       # consumer handed only fs_erofs.h cannot compile.
       - 'cp "../rust-fs-core/include/fs_core.h" "{{.OUT}}/include/fs_core.h"'
@@ -1038,7 +1042,7 @@ tasks:
       - bash ../rust-fs-core/scripts/family-check.sh
       # `--features cli`: the command-line tools' target requires it, and
       # clippy silently leaves out a target whose features are off.
-      - cargo clippy --locked --all-targets --features cli,bench-reuse,bench-liblz4 -- -D warnings
+      - cargo clippy --locked --all-targets --features cli,ffi,bench-reuse,bench-liblz4 -- -D warnings
 
   build:
     desc: Debug build

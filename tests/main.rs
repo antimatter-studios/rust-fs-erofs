@@ -1,13 +1,16 @@
 //! The shared integration test executable. Run a module with
-//! `cargo test --features cli --test integration -- <module>::`.
+//! `cargo test --features cli,ffi --test integration -- <module>::`.
 
 mod cli_support;
 mod common;
 
 mod acl_oracle;
 mod bounded_images;
+#[cfg(feature = "ffi")]
 mod capi_basic;
+#[cfg(feature = "ffi")]
 mod capi_dir;
+#[cfg(feature = "ffi")]
 mod capi_read;
 mod chore_manifest;
 mod ci_profile;

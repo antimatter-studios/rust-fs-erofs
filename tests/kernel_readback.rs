@@ -10,7 +10,7 @@
 
 use crate::common::{build_with_mkfs_erofs, dir, file, mixed_run_files, DiskImage};
 use fs_erofs::mkfs;
-use fs_erofs_test_support::{fixture, guest_kernel_refusal, guest_kernel_report, sha256_hex};
+use fs_erofs_test_support::{guest_kernel_refusal, guest_kernel_report, sha256_hex};
 
 /// The tree the kernel-mountability check writes, and what every file in
 /// it must read back as through the mount.
@@ -190,9 +190,11 @@ fn a_damaged_superblock_is_refused_by_the_kernel() {
 /// count -- and write those same bytes followed by a NUL. Two images: the
 /// default layout, and 512-byte blocks, where the inode sits differently
 /// against the block boundary.
+#[cfg(feature = "ffi")]
 #[test]
 fn capi_readlink_agrees_with_the_kernel_on_mkfs_erofs_images() {
     use fs_erofs::capi::{fs_erofs_mount, fs_erofs_readlink, fs_erofs_umount};
+    use fs_erofs_test_support::fixture;
     use std::ffi::{c_char, CString};
 
     for name in ["plain", "b512"] {

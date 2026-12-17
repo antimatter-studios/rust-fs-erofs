@@ -67,6 +67,11 @@ lz4hc-workspace = []
 # completions -- is rust-fs-core's `cli` feature, turned on only here, so
 # the static library gains nothing. clap is MIT/Apache-2.0.
 cli = ["dep:clap", "dep:tempfile", "rust-fs-core/cli"]
+# The C ABI: src/capi.rs and rust-fs-core's `ffi` module beneath it. Off by
+# default, so a Rust crate depending on this one never compiles a second
+# copy of core's `#[no_mangle]` symbols (rust-fs-core#639, #641; #444).
+# `chore staticlib` and the test tiers ask for it by name.
+ffi = ["rust-fs-core/ffi"]
 
 [dependencies]
 # Use a compatible Core release from crates.io. The lockfile records the
@@ -78,8 +83,9 @@ cli = ["dep:clap", "dep:tempfile", "rust-fs-core/cli"]
 #   rust-fs-core = { path = "../rust-fs-core" }
 #
 # `layers` supplies the three driver API layers (src/layers.rs).
-# `ffi` supplies the device handle used by the C ABI (src/capi.rs).
-rust-fs-core = { version = "0.7.1", features = ["layers", "ffi"] }
+# `ffi`, the device handle the C ABI (src/capi.rs) uses, is not listed
+# here: this crate's own `ffi` feature turns it on (#444).
+rust-fs-core = { version = "0.7.1", features = ["layers"] }
 # `alloc` is what publishes `block::compress`, the raw-block encoder the
 # builder writes with: 0.14 gates every `Vec`-returning function behind it,
 # and `default-features = false` hides it otherwise.
