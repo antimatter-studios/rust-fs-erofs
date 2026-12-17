@@ -9,6 +9,53 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-17
+
+### Added
+
+- **A linux-arm64 tarball ships with every release.** Beside darwin-arm64 and
+  linux-x86_64, each release attaches `rust-fs-erofs-<version>-linux-arm64.tar.gz`
+  with the same checksum and attestation. Its packaged tools answer `--version`
+  on an aarch64 host before the tarball is attached.
+
+- **An image in memory opens without being copied.**
+  `BorrowedFilesystem::open_slice(&[u8])` reads an EROFS image where it is,
+  such as a memory-mapped file, instead of copying it into an owned device
+  first; for a multi-GB image that copy doubled peak memory. The borrow is a
+  lifetime on `BorrowedFilesystem<'a>`, so no `unsafe` transmute is needed.
+  `BorrowedFilesystem::open_borrowed` does the same for any borrowed
+  `BlockRead`, and `SliceDevice<'a>` is the `BlockRead` over a slice.
+  `Filesystem` is still its own type with the same methods and `open`
+  unchanged; it wraps `BorrowedFilesystem<'static>`, which it dereferences to.
+
+- **The v0.7.0 Windows release is described by its winget manifests.**
+  `winget/v0.7.0/` names both Windows zips of the release, their URLs
+  and their SHA-256 digests, so `wingetcreate` can submit the version
+  rather than an update of a version it never saw.
+
+### Changed
+
+- **Dependencies resolve to their latest compatible releases.** `lz4_flex`
+  reaches 0.14, `ruzstd` 0.9, `lru` 0.19, `saphyr` 0.4 and `sha2` 0.11. 0.14
+  publishes the `Vec`-returning block encoder only under its `alloc` feature,
+  so the crate enables it beside the two safe codecs it already asked for.
+
+### Fixed
+
+- `fs.erofs TARGET streams PATH` is refused as a capability EROFS lacks (exit 3, one JSON error, no stdout, image unchanged) instead of failing as an unknown subcommand (exit 2) (#437).
+
+- The winget manifest writer can verify an existing release directory against manifests regenerated from the published release metadata.
+
+- `fs.erofs IMAGE import --verify SOURCE PATH` is refused as read-only (exit 3) before the image or source is opened, as plain `import` is; before, `--verify` was a usage error (#439).
+
+- Fresh builds use a compatible rust-fs-core release and enable the Core device handle needed by the EROFS C ABI (#436).
+
+### Thanks to outside contributors
+
+Thank you to the people outside the project for their work on these pull requests:
+
+- @impervius: #430
+
 ## [0.7.0] — 2026-12-09
 
 ### Added
@@ -768,6 +815,7 @@ Thank you to the people outside the project for their work on these pull request
 
 - Package renamed to `am-fs-erofs`; the lib name stays `fs_erofs`.
 
+[0.8.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.5.0...v0.5.1
