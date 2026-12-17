@@ -117,7 +117,7 @@ would hide a removal that was really a regression to fix.
 
 | Feature | State | Since | Tracking | Checked by |
 |---|---|---|---|---|
-| C ABI: mount (path, callbacks, fs_core device), volume info, stat, directory iterator, read, readlink, xattrs | Supported | 0.1.1 | | `capi_basic.rs`, `capi_dir.rs`, `capi_read.rs` |
+| C ABI: mount (path, callbacks, fs_core device), volume info, stat, directory iterator, read, readlink, xattrs | Supported. Fresh Cargo builds enable the Core device handle explicitly. | 0.8.0 (#438) | #436 | `capi_basic.rs`, `capi_dir.rs`, `capi_read.rs`, `ci_profile.rs` |
 | C ABI readlink returns the target's length | Supported | 0.2.0 (#138) | | `capi_read.rs` |
 | C ABI paths as bytes, not UTF-8 | Supported | 0.3.0 (#148) | | `capi_read.rs` |
 | `fs.erofs` `ls`, `read`, `get`/`info` (`--features cli`) | Supported | 0.3.0 | | `cli_fs.rs`, `cli_fs_oracle.rs`, `cli_fs_kernel.rs` |
@@ -143,3 +143,4 @@ would hide a removal that was really a regression to fix.
 | rust-fs-core layers: `VolumeAPI`, `OpenVolume`, `PrimitiveAPI` with the salvage verbs, `FileAPI` | Experimental; deleted candidates and extents not applicable to a read-only format | 0.7.0 (#311) | #311 | `layers_conformance.rs`, `layers_kernel.rs` |
 | `fs.erofs write --atomic` | Refused: "EROFS is read-only" (exit 3), before opening the image or reading stdin | 0.7.0 (#383) | #382 | `cli_fs.rs` |
 | `fs.erofs` successful export of files and a tree, checked on Linux and against the Windows release zip | Supported; recursive export on Windows since this change | 0.7.0 (#336) | #307 | `tests/cli/test-fs.sh` |
+| Winget manifest generation from published releases | Supported. The writer also verifies an existing manifest directory byte for byte | 0.8.0 (#435) | #281 | `winget_manifests.rs` |

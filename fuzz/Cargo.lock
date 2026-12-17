@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "rust-fs-erofs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "am-lz4-flex",
  "crc32c",
