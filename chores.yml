@@ -362,7 +362,7 @@ tasks:
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
         --not-covered "cli-windows-x86_64: Windows x86_64 release build and installation"
         --not-covered "cli-windows-arm64: Windows arm64 release build and installation"
-        dependencies test:unit test:unit-scripts check:package fixtures tools lint test:images test
+        dependencies test:unit test:unit-scripts check:package check:c-abi-symbols fixtures tools lint test:images test
         test:scripts test:vm guest-smoke test:staged-cli check:cli-package check:semver test:stateless bench:lz4hc
 
   dependencies:
@@ -381,6 +381,21 @@ tasks:
   check:package:
     desc: Check that the crate packages for release
     cmds: ['cargo package --no-verify']
+
+  check:c-abi-symbols:
+    desc: Every function the C headers declare is defined in the built library
+    # `ffi` is opt-in (#444): a staticlib built without it has no C entry
+    # points, and only the archive itself can show that. The core header is
+    # the one in the rust-fs-core release Cargo.lock resolves, read from its
+    # registry source, not the sibling checkout's.
+    cmds:
+      - |
+        set -euo pipefail
+        command -v jq >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" jq
+        cargo build --locked --lib --features ffi
+        core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
+        target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)"
+        bash scripts/check-c-abi-symbols.sh "$target_dir/debug/libfs_erofs.a" include/fs_erofs.h "$core_h"
 
   test:staged-cli:
     desc: Build and test the command-line tools from this checkout

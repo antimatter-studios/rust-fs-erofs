@@ -393,17 +393,7 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:unit
       - name: the built library defines every function its headers declare
-        # `ffi` is opt-in (#444): a staticlib built without it has no C entry
-        # points, and only the archive itself can show that. The core header
-        # is the one in the rust-fs-core release Cargo.lock resolves, read
-        # from its registry source, not the sibling checkout's.
-        run: |
-          set -euo pipefail
-          command -v jq >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" jq
-          cargo build --locked --lib --features ffi
-          core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
-          target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)"
-          bash scripts/check-c-abi-symbols.sh "$target_dir/debug/libfs_erofs.a" include/fs_erofs.h "$core_h"
+        run: chore check:c-abi-symbols
       # ci-ok's truth table, here in the first job so a pull request that
       # breaks the gate's own judgement is refused early.
       - name: The ci-ok truth table
