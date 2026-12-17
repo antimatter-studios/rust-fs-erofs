@@ -392,6 +392,8 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
         run: chore test:unit
+      - name: the built library defines every function its headers declare
+        run: chore check:c-abi-symbols
       # ci-ok's truth table, here in the first job so a pull request that
       # breaks the gate's own judgement is refused early.
       - name: The ci-ok truth table

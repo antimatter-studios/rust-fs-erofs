@@ -48,7 +48,9 @@ pub mod transplant;
 pub mod xattr;
 pub mod zmap;
 
-// C ABI exports — surface defined in `include/fs_erofs.h`.
+// C ABI exports — surface defined in `include/fs_erofs.h`. Only under the
+// `ffi` feature (#444).
+#[cfg(feature = "ffi")]
 pub mod capi;
 
 pub use acl::{AclEntry, AclPerm, AclTag};

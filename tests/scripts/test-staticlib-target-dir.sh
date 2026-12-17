@@ -53,10 +53,11 @@ export CARGO_HOME="$sandbox/cargo-home"
 crate=""
 fresh_crate() {
     crate="$sandbox/$1/rust-fs-erofs"
-    mkdir -p "$crate/src" "$crate/include" "$sandbox/$1/rust-fs-core/include"
+    mkdir -p "$crate/src" "$crate/include" "$crate/scripts" "$sandbox/$1/rust-fs-core/include"
     cp "$REPO/chores.yml" "$REPO/rust-toolchain.toml" "$crate/"
-    cp "$REPO/include/$LIB.h" "$crate/include/"
-    : > "$sandbox/$1/rust-fs-core/include/fs_core.h"
+    cp "$REPO/scripts/check-c-abi-symbols.sh" "$crate/scripts/"
+    printf 'int fs_erofs_target_dir_probe(void);\n' > "$crate/include/$LIB.h"
+    printf 'int fs_core_target_dir_probe(void);\n' > "$sandbox/$1/rust-fs-core/include/fs_core.h"
     # [workspace] stops cargo walking up into this repository's own manifest.
     cat > "$crate/Cargo.toml" <<EOF
 [package]
@@ -68,9 +69,12 @@ edition = "2021"
 name = "$LIB"
 crate-type = ["staticlib"]
 
+[features]
+ffi = []
+
 [workspace]
 EOF
-    printf '#[no_mangle]\npub extern "C" fn fs_erofs_target_dir_probe() -> u32 { 282 }\n' > "$crate/src/lib.rs"
+    printf '#[no_mangle]\npub extern "C" fn fs_erofs_target_dir_probe() -> u32 { 282 }\n#[no_mangle]\npub extern "C" fn fs_core_target_dir_probe() -> u32 { 0 }\n' > "$crate/src/lib.rs"
     (cd "$crate" && cargo generate-lockfile --offline) >> "$log" 2>&1 ||
         fail "$1: cargo generate-lockfile failed; see $log"
 }

@@ -555,6 +555,7 @@ pub fn temp_image(image: DiskImage) -> TempImage {
 /// Never returns `<null>` in practice -- the thread-local is initialised
 /// to an empty `CString` -- but the guard documents the ABI contract
 /// that the pointer must always be dereferenceable.
+#[cfg(feature = "ffi")]
 pub fn capi_last_error() -> String {
     let p = fs_erofs::capi::fs_erofs_last_error();
     if p.is_null() {

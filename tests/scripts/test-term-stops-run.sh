@@ -322,7 +322,7 @@ for shape in none exec own-group; do
     status=$?
     [[ "$status" -eq 7 ]] || note "$shape: the command's status 7 came back as $status"
     args="$(cat "$tree/state/args" 2>/dev/null)"
-    [[ "$args" == "test --features cli --locked" ]] || note "$shape: the command was given: $args"
+    [[ "$args" == "test --features cli,ffi --locked" ]] || note "$shape: the command was given: $args"
     [[ "$(cat "$tree/state/stdin" 2>/dev/null)" == "from the caller" ]] ||
         note "$shape: the command did not get the wrapper's standard input"
     scratch="$(cat "$tree/state/scratch" 2>/dev/null)"
