@@ -1596,6 +1596,7 @@ fn selection_of(tier: &str, rest_after_tiers: bool) -> Selection {
     };
     modules.remove("lookup_allocations");
     modules.remove("streaming_memory");
+    modules.remove("superblock_fields");
     for skip in &skips {
         modules.remove(skip);
     }
