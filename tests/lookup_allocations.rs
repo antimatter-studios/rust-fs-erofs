@@ -87,3 +87,46 @@ fn looking_up_one_name_does_not_allocate_per_directory_entry() {
         Err(fs_erofs::Error::NotFound)
     ));
 }
+
+/// Streaming a file in chunks through one reader does not allocate a
+/// fresh block buffer for every block (#446).
+#[test]
+fn streaming_a_file_does_not_allocate_per_block() {
+    const BLOCK: usize = 4096;
+    const BLOCKS: usize = 64;
+    const CHUNK: usize = 8 * 1024;
+    let data: Vec<u8> = (0..BLOCKS * BLOCK)
+        .map(|i| (i * 31 + i / BLOCK) as u8)
+        .collect();
+    let tree = dir(vec![("big.bin", file(&data))]);
+    let image = DiskImage::build(tree, 12);
+    let fs = image.open();
+    let inode = fs.lookup_path("/big.bin").expect("big.bin");
+
+    // Control: the counter sees an allocation when one happens.
+    let (_, control) = allocations_during(|| vec![0u8; 16]);
+    assert!(
+        control >= 1,
+        "control: an allocation was not counted -- the counter is not seeing this thread"
+    );
+
+    let mut reader = fs.reader(&inode).expect("reader");
+    let mut got = vec![0u8; data.len()];
+    let mut pos = 0usize;
+    let ((), allocs) = allocations_during(|| {
+        while pos < got.len() {
+            let end = (pos + CHUNK).min(got.len());
+            let n = reader.read(&mut got[pos..end]).expect("read chunk");
+            assert!(n > 0, "streaming reader stopped before EOF");
+            pos += n;
+        }
+    });
+    assert_eq!(pos, got.len());
+    assert_eq!(got, data);
+    assert_eq!(reader.read(&mut got[..1]).expect("read at EOF"), 0);
+    assert!(
+        allocs < 8,
+        "streaming {BLOCKS} blocks in {CHUNK}-byte chunks made {allocs} allocations; \
+         one reader should reuse its block buffer rather than allocate one per block"
+    );
+}
