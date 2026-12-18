@@ -2781,4 +2781,84 @@ mod tests {
         // we're matching on byte values, not addresses.
         assert_ne!(primary_bytes[0], extra_bytes[0]);
     }
+
+    /// A long-lived reader opens a compressed inode's index once and
+    /// keeps it open across every chunk it reads (#446).
+    #[test]
+    fn a_streaming_reader_opens_its_index_once_across_chunks() {
+        let payload = b"the quick brown fox jumps over the lazy dog\n".repeat(4460);
+        let image = build_compressed_image_for_cache("big.txt", &payload);
+        let fs = image.open();
+        let inode = fs.lookup_path("/big.txt").expect("inode");
+        assert!(inode.size.div_ceil(4096) > 40, "fixture: many blocks");
+        let before = zmap::OPENS.with(|n| n.get());
+        let mut reader = fs.reader(&inode).expect("reader");
+
+        // An empty read opens nothing, as `read_file` does.
+        assert_eq!(reader.read(&mut []).expect("empty read"), 0);
+        assert_eq!(
+            zmap::OPENS.with(|n| n.get()),
+            before,
+            "an empty read opened the compressed index"
+        );
+
+        let mut got = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = reader.read(&mut chunk).expect("read chunk");
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&chunk[..n]);
+        }
+        assert_eq!(got, payload);
+        assert_eq!(reader.position(), payload.len() as u64);
+        assert_eq!(
+            zmap::OPENS.with(|n| n.get()) - before,
+            1,
+            "the compressed index was reopened across chunks of one reader"
+        );
+
+        // Positioned reads reuse the same open index too.
+        let before = zmap::OPENS.with(|n| n.get());
+        let mut tail = vec![0u8; 32];
+        reader
+            .read_at(inode.size - 32, &mut tail)
+            .expect("read_at tail");
+        assert_eq!(tail, payload[payload.len() - 32..]);
+        assert_eq!(
+            zmap::OPENS.with(|n| n.get()),
+            before,
+            "read_at reopened the compressed index"
+        );
+    }
+
+    /// A reader agrees with `read_file` on another layout and refuses
+    /// the same out-of-range read.
+    #[test]
+    fn a_streaming_reader_matches_read_file_on_a_chunked_inode() {
+        let img = build_chunked_image();
+        let dev: Arc<dyn BlockRead> = Arc::new(MemDev::new(img));
+        let fs = Filesystem::open(dev).unwrap();
+        let inode = fs.read_inode(0).unwrap();
+        let mut reader = fs.reader(&inode).expect("reader");
+
+        let mut got = [0xAAu8; 16];
+        reader.read_at(4096 - 4, &mut got).expect("read_at");
+        let mut want = [0xAAu8; 16];
+        fs.read_file(&inode, 4096 - 4, &mut want).unwrap();
+        assert_eq!(got, want);
+
+        let mut streamed = vec![0u8; 8192];
+        assert_eq!(reader.read(&mut streamed).unwrap(), 8192);
+        let mut whole = vec![0u8; 8192];
+        fs.read_file(&inode, 0, &mut whole).unwrap();
+        assert_eq!(streamed, whole);
+
+        assert!(matches!(
+            reader.read_at(inode.size - 1, &mut [0u8; 2]),
+            Err(Error::OutOfRange)
+        ));
+        assert_eq!(reader.read(&mut []).unwrap(), 0);
+    }
 }
