@@ -173,6 +173,112 @@ pub struct BorrowedFilesystem<'a> {
 /// or [`BorrowedFilesystem::open_borrowed`].
 pub struct Filesystem(BorrowedFilesystem<'static>);
 
+/// A long-lived reader for one inode.
+///
+/// Opened once with [`BorrowedFilesystem::reader`] (or
+/// [`Filesystem::reader`]), it keeps a compressed inode's index open
+/// and reuses one block scratch buffer across every call, so streaming
+/// a large or compressed file in chunks does not reopen and reparse the
+/// index or allocate a fresh temporary block buffer for each block
+/// (#446).
+///
+/// [`FileReader::read`] reads forward from the current position;
+/// [`FileReader::read_at`] reads at an offset without moving it. Both
+/// return the same bytes as [`Filesystem::read_file`].
+pub struct FileReader<'r> {
+    fs: &'r BorrowedFilesystem<'r>,
+    inode: &'r Inode,
+    zmap: Option<zmap::ZMap<'r>>,
+    /// One block-sized scratch buffer, reused for every block read.
+    block: Vec<u8>,
+    position: u64,
+}
+
+impl<'r> FileReader<'r> {
+    /// Open the index of `inode` if it is compressed.
+    ///
+    /// Opening is deferred until the first non-empty read, so a reader
+    /// that is never read -- or an empty read at EOF -- does not open
+    /// even an index, as [`Filesystem::read_file`] does not.
+    fn open_zmap_if_compressed(&mut self) -> Result<()> {
+        if self.zmap.is_none()
+            && matches!(
+                self.inode.format.layout,
+                DataLayout::Compression | DataLayout::CompressionLegacy
+            )
+        {
+            let fs = self.fs;
+            self.zmap = Some(zmap::ZMap::open(&*fs.primary, &fs.sb, self.inode)?);
+        }
+        Ok(())
+    }
+
+    /// The current byte offset of [`FileReader::read`].
+    pub fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// Read forward from the current position into `buf`, advancing by
+    /// the number of bytes read.
+    ///
+    /// Returns `Ok(0)` at end of file (or for an empty `buf`); a short
+    /// read occurs only at the end of the inode.
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if buf.is_empty() || self.position >= self.inode.size {
+            return Ok(0);
+        }
+        let take = (buf.len() as u64).min(self.inode.size - self.position) as usize;
+        let offset = self.position;
+        self.read_at(offset, &mut buf[..take])?;
+        self.position += take as u64;
+        Ok(take)
+    }
+
+    /// Read `buf.len()` bytes from `offset`, matching
+    /// [`Filesystem::read_file`], without moving the sequential
+    /// position.
+    ///
+    /// Returns `OutOfRange` if the read would extend past
+    /// `inode.size`.
+    pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        if offset.saturating_add(buf.len() as u64) > self.inode.size {
+            return Err(Error::OutOfRange);
+        }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        self.open_zmap_if_compressed()?;
+
+        let bs = self.fs.sb.block_size();
+        let total_blocks = self.inode.size.div_ceil(bs);
+        let mut written = 0usize;
+        let mut cursor = offset;
+        while written < buf.len() {
+            let block_idx = cursor / bs;
+            let block_start = block_idx * bs;
+            let valid_in_block = (self.inode.size - block_start).min(bs) as usize;
+            let in_block_off = (cursor % bs) as usize;
+            let take = (valid_in_block - in_block_off).min(buf.len() - written);
+
+            let fs = self.fs;
+            fs.read_data_block_for(
+                self.inode,
+                block_idx,
+                total_blocks,
+                self.zmap.as_ref(),
+                &mut self.block[..valid_in_block],
+                in_block_off..in_block_off + take,
+            )?;
+            buf[written..written + take]
+                .copy_from_slice(&self.block[in_block_off..in_block_off + take]);
+
+            written += take;
+            cursor += take as u64;
+        }
+        Ok(())
+    }
+}
+
 impl std::ops::Deref for Filesystem {
     type Target = BorrowedFilesystem<'static>;
     fn deref(&self) -> &Self::Target {
@@ -440,6 +546,10 @@ impl Filesystem {
     /// See [`BorrowedFilesystem::read_file`].
     pub fn read_file(&self, inode: &Inode, offset: u64, buf: &mut [u8]) -> Result<()> {
         self.0.read_file(inode, offset, buf)
+    }
+    /// See [`BorrowedFilesystem::reader`].
+    pub fn reader<'r>(&'r self, inode: &'r Inode) -> Result<FileReader<'r>> {
+        self.0.reader(inode)
     }
 }
 
@@ -913,6 +1023,23 @@ impl<'a> BorrowedFilesystem<'a> {
         Ok(node)
     }
 
+    /// Open a long-lived streaming reader for `inode`.
+    ///
+    /// The reader keeps a compressed inode's index open and reuses one
+    /// block scratch buffer across reads, so reading a file in chunks
+    /// does not reopen the index or allocate a block buffer per block
+    /// (#446).
+    pub fn reader<'r>(&'r self, inode: &'r Inode) -> Result<FileReader<'r>> {
+        let bs = self.sb.block_size() as usize;
+        Ok(FileReader {
+            fs: self,
+            inode,
+            zmap: None,
+            block: vec![0u8; bs],
+            position: 0,
+        })
+    }
+
     /// Read `buf.len()` bytes from a regular file inode starting at
     /// `offset`.
     ///
@@ -928,37 +1055,7 @@ impl<'a> BorrowedFilesystem<'a> {
             // compressed file would open next.
             return Ok(());
         }
-        let bs = self.sb.block_size();
-        let total_blocks = inode.size.div_ceil(bs);
-        let zmap = self.zmap_for(inode)?;
-
-        let mut written = 0usize;
-        let mut cursor = offset;
-        while written < buf.len() {
-            let block_idx = cursor / bs;
-            let block_start = block_idx * bs;
-            // FLAT_INLINE's tail block is packed tight (no zero-pad to
-            // bs), so the buffer must be sized to actual content.
-            // FLAT_PLAIN tolerates either, since on-disk blocks are padded.
-            let valid_in_block = (inode.size - block_start).min(bs) as usize;
-            let in_block_off = (cursor % bs) as usize;
-            let take = (valid_in_block - in_block_off).min(buf.len() - written);
-
-            let mut block = vec![0u8; valid_in_block];
-            self.read_data_block_for(
-                inode,
-                block_idx,
-                total_blocks,
-                zmap.as_ref(),
-                &mut block,
-                in_block_off..in_block_off + take,
-            )?;
-            buf[written..written + take].copy_from_slice(&block[in_block_off..in_block_off + take]);
-
-            written += take;
-            cursor += take as u64;
-        }
-        Ok(())
+        self.reader(inode)?.read_at(offset, buf)
     }
 
     /// The compressed index of `inode`, opened once for a whole read, or
