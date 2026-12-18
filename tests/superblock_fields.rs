@@ -2,9 +2,10 @@
 //! and verifying its checksum copies nothing.
 
 mod common;
-use common::{dir, file};
+use common::{dir, file, DiskImage};
 
 use fs_erofs::superblock::{Superblock, EROFS_SUPER_MAGIC_V1};
+use fs_erofs_test_support::read_image_region;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -79,9 +80,8 @@ fn the_fields_after_packed_nid_decode() {
 fn a_real_mkfs_erofs_image_decodes_the_same_bytes() {
     let path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-disks/erofs-zstd-4k.img");
-    let img = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let raw = &img[SUPER_OFFSET..SUPER_OFFSET + SUPER_SIZE];
-    let sb = Superblock::parse(raw).expect("fixture superblock parses");
+    let raw = read_image_region(&path, SUPER_OFFSET as u64, SUPER_SIZE);
+    let sb = Superblock::parse(&raw).expect("fixture superblock parses");
     assert_eq!(sb.xattr_filter_reserved, raw[0x68]);
     assert_eq!(sb.ishare_xattr_prefix_id, raw[0x69]);
     assert_eq!(
@@ -105,8 +105,8 @@ fn a_real_mkfs_erofs_image_decodes_the_same_bytes() {
 #[test]
 fn verifying_the_checksum_allocates_no_temporary_buffer() {
     let tree = dir(vec![("a.txt", file(b"alpha\n"))]);
-    let img = fs_erofs::mkfs::build_image(tree, 12).expect("build");
-    let span = &img[SUPER_OFFSET..4096];
+    let img = DiskImage::build(tree, 12);
+    let span = img.read(SUPER_OFFSET as u64, 4096 - SUPER_OFFSET);
     let sb = Superblock::parse(&span[..SUPER_SIZE]).expect("parse");
     assert_ne!(
         sb.feature_compat & fs_erofs::EROFS_FEATURE_COMPAT_SB_CHKSUM,
@@ -121,7 +121,7 @@ fn verifying_the_checksum_allocates_no_temporary_buffer() {
         "control: copying the span allocated {control_allocs} times -- the counter is not seeing this thread"
     );
 
-    let (valid, allocs) = allocations_during(|| sb.verify_checksum(span));
+    let (valid, allocs) = allocations_during(|| sb.verify_checksum(&span));
     assert!(valid, "the writer's checksum must verify");
     assert_eq!(
         allocs, 0,
