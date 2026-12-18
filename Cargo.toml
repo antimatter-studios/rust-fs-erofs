@@ -163,6 +163,10 @@ path = "tests/lookup_allocations.rs"
 name = "streaming_memory"
 path = "tests/streaming_memory.rs"
 
+[[test]]
+name = "superblock_fields"
+path = "tests/superblock_fields.rs"
+
 [[bench]]
 name = "erofs_lz4hc"
 harness = false
