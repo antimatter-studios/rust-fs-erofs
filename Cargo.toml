@@ -1,6 +1,6 @@
 [package]
 name = "rust-fs-erofs"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 autotests = false
 license = "MIT"
@@ -162,6 +162,10 @@ path = "tests/lookup_allocations.rs"
 [[test]]
 name = "streaming_memory"
 path = "tests/streaming_memory.rs"
+
+[[test]]
+name = "superblock_fields"
+path = "tests/superblock_fields.rs"
 
 [[bench]]
 name = "erofs_lz4hc"

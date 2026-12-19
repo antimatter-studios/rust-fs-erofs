@@ -82,7 +82,7 @@ for f in "$REPO"/tests/*.rs; do
     name="${name%.rs}"
     case "$name" in
         main) continue ;;
-        lookup_allocations|streaming_memory)
+        lookup_allocations|streaming_memory|superblock_fields)
             case "$tier" in unit|all) cargo_args+=(--test "$name") ;; esac
             continue
             ;;

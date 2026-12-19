@@ -57,6 +57,17 @@ pub mod offsets {
     pub const XATTR_PREFIX_COUNT: usize = 0x5B;
     pub const XATTR_PREFIX_START: Range<usize> = 0x5C..0x60;
     pub const PACKED_NID: Range<usize> = 0x60..0x68;
+    pub const XATTR_FILTER_RESERVED: usize = 0x68;
+    pub const ISHARE_XATTR_PREFIX_ID: usize = 0x69;
+    pub const RESERVED_AFTER_ISHARE: Range<usize> = 0x6A..0x6C;
+    /// Seconds added to `epoch` for the build time (the format's
+    /// `build_time` field, 0x6C..0x70). Called `build_time_add` here
+    /// to distinguish it from the legacy `build_time` at 0x18.
+    pub const BUILD_TIME_ADD: Range<usize> = 0x6C..0x70;
+    /// Wide root NID under the 48-bit layout (0x70..0x78); zero
+    /// otherwise.
+    pub const ROOTNID_8B: Range<usize> = 0x70..0x78;
+    pub const RESERVED2: Range<usize> = 0x78..0x80;
 }
 
 /// `feature_incompat` bit 0. When set, LZ4 frames are RIGHT-aligned in
@@ -324,6 +335,20 @@ pub struct Superblock {
     pub xattr_prefix_count: u8,
     pub xattr_prefix_start: u32,
     pub packed_nid: u64,
+    /// Reserved for the xattr name filter.
+    pub xattr_filter_reserved: u8,
+    /// Xattr specific; ignored in the core format.
+    pub ishare_xattr_prefix_id: u8,
+    /// Reserved; must be zero.
+    pub reserved_after_ishare: u16,
+    /// Seconds added to `build_time` for the mkfs time. The format
+    /// names these bytes `build_time`; kept as `build_time_add` here
+    /// to distinguish it from the legacy field at offset 0x18.
+    pub build_time_add: u32,
+    /// Wide root NID under the 48-bit layout; zero otherwise.
+    pub rootnid_8b: u64,
+    /// Reserved; must be zero.
+    pub reserved2: u64,
 }
 
 impl Superblock {
@@ -437,6 +462,14 @@ impl Superblock {
                 bytes[offsets::XATTR_PREFIX_START].try_into().unwrap(),
             ),
             packed_nid: u64::from_le_bytes(bytes[offsets::PACKED_NID].try_into().unwrap()),
+            xattr_filter_reserved: bytes[offsets::XATTR_FILTER_RESERVED],
+            ishare_xattr_prefix_id: bytes[offsets::ISHARE_XATTR_PREFIX_ID],
+            reserved_after_ishare: u16::from_le_bytes(
+                bytes[offsets::RESERVED_AFTER_ISHARE].try_into().unwrap(),
+            ),
+            build_time_add: u32::from_le_bytes(bytes[offsets::BUILD_TIME_ADD].try_into().unwrap()),
+            rootnid_8b: u64::from_le_bytes(bytes[offsets::ROOTNID_8B].try_into().unwrap()),
+            reserved2: u64::from_le_bytes(bytes[offsets::RESERVED2].try_into().unwrap()),
         }
     }
 
@@ -492,10 +525,13 @@ impl Superblock {
         if raw_sb_to_block_end.len() < want_len {
             return false;
         }
-        let mut tmp = raw_sb_to_block_end[..want_len].to_vec();
-        // Zero the checksum field for recomputation.
-        tmp[offsets::CHECKSUM].fill(0);
-        (crc32c::crc32c(&tmp) ^ 0xFFFF_FFFF) == self.checksum
+        // Compute over the span in place: the checksum field is fed as
+        // four zero bytes rather than zeroed in a copy of the span.
+        let raw = &raw_sb_to_block_end[..want_len];
+        let mut crc = crc32c::crc32c_append(0, &raw[..offsets::CHECKSUM.start]);
+        crc = crc32c::crc32c_append(crc, &[0u8; 4]);
+        crc = crc32c::crc32c_append(crc, &raw[offsets::CHECKSUM.end..]);
+        (crc ^ 0xFFFF_FFFF) == self.checksum
     }
 }
 
@@ -836,6 +872,12 @@ pub(crate) mod tests {
         assert_eq!(at::XATTR_PREFIX_COUNT, 0x5B);
         assert_eq!(at::XATTR_PREFIX_START, 0x5C..0x60);
         assert_eq!(at::PACKED_NID, 0x60..0x68);
+        assert_eq!(at::XATTR_FILTER_RESERVED, 0x68);
+        assert_eq!(at::ISHARE_XATTR_PREFIX_ID, 0x69);
+        assert_eq!(at::RESERVED_AFTER_ISHARE, 0x6A..0x6C);
+        assert_eq!(at::BUILD_TIME_ADD, 0x6C..0x70);
+        assert_eq!(at::ROOTNID_8B, 0x70..0x78);
+        assert_eq!(at::RESERVED2, 0x78..0x80);
     }
 
     /// No superblock field overlaps the next, and none runs past the
@@ -870,6 +912,15 @@ pub(crate) mod tests {
             (at::XATTR_PREFIX_COUNT, 1),
             (at::XATTR_PREFIX_START.start, at::XATTR_PREFIX_START.len()),
             (at::PACKED_NID.start, at::PACKED_NID.len()),
+            (at::XATTR_FILTER_RESERVED, 1),
+            (at::ISHARE_XATTR_PREFIX_ID, 1),
+            (
+                at::RESERVED_AFTER_ISHARE.start,
+                at::RESERVED_AFTER_ISHARE.len(),
+            ),
+            (at::BUILD_TIME_ADD.start, at::BUILD_TIME_ADD.len()),
+            (at::ROOTNID_8B.start, at::ROOTNID_8B.len()),
+            (at::RESERVED2.start, at::RESERVED2.len()),
         ];
         let mut reached = 0usize;
         for (start, width) in fields {
