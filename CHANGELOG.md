@@ -9,6 +9,33 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-19
+
+### Added
+
+- **A long-lived streaming reader for inodes.** `Filesystem::reader` returns a `FileReader` that keeps a compressed inode's index open and reuses one block buffer across chunks, instead of reopening the index and allocating a block buffer per block (#446).
+
+- **Superblock checksum verification no longer copies the span.** `Superblock::verify_checksum` streams the CRC32C over the range and feeds the checksum field as four zero bytes, allocating no temporary buffer while preserving its behaviour.
+
+### Changed
+
+- **The C ABI is behind an `ffi` feature, off by default** (#444). `capi`
+  and rust-fs-core's `ffi` module beneath it compile only with
+  `features = ["ffi"]`, so a Rust crate that depends on this one no longer
+  links a second copy of core's `fs_core_*` symbols. A consumer of the C
+  ABI (the static library and `include/fs_erofs.h`) must now ask for
+  `ffi`; `chore staticlib` does, and checks the archive it built defines
+  every function the headers declare.
+
+### Breaking
+
+- **`Superblock` gains the fields after `packed_nid`.** The decoder now
+  carries `xattr_filter_reserved`, `ishare_xattr_prefix_id`,
+  `reserved_after_ishare`, `build_time_add`, `rootnid_8b` and `reserved2`,
+  decoded from the 128-byte on-disk layout. A `Superblock` literal built
+  from the public fields needs the new ones too, so the version moves to
+  0.9.0.
+
 ## [0.8.0] — 2026-12-17
 
 ### Added
@@ -815,6 +842,7 @@ Thank you to the people outside the project for their work on these pull request
 
 - Package renamed to `am-fs-erofs`; the lib name stays `fs_erofs`.
 
+[0.9.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antimatter-studios/rust-fs-erofs/compare/v0.5.1...v0.6.0
