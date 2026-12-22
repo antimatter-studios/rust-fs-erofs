@@ -87,62 +87,6 @@ jobs:
       # tarballs (#185); the cli-windows job in ci.yml tests the same zip.
       windows: true
 
-  winget-gate:
-    needs: verify-tag
-    runs-on: antimatter-vps-gate
-    timeout-minutes: 1
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        run: runner-gate pick windows-x64
-
-  # WINGET, after the release holds the zips it will point at. The first
-  # version is submitted by hand (winget/README.md); every later one is
-  # submitted from here, by wingetcreate, as a pull request from the fork the
-  # token can push to. Without WINGET_TOKEN the job says so and stops: a
-  # release is not failed for a submission nobody configured.
-  winget:
-    name: submit the new version to winget
-    needs: [cli, winget-gate]
-    runs-on: ${{ needs.winget-gate.outputs.runner }}
-    permissions:
-      contents: read
-    env:
-      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-    steps:
-      # wingetcreate.exe is framework-dependent and asks for
-      # Microsoft.NETCore.App 9.0; the runner has no .NET at all, so
-      # without this the job fails before wingetcreate can ask winget-pkgs
-      # for the package (#281). The channel resolves the newest 9.0
-      # runtime at run time and the version used is recorded in the log.
-      - name: Install .NET runtime for wingetcreate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $install = Join-Path $env:RUNNER_TEMP 'dotnet'
-          $script = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $script
-          Unblock-File $script
-          & $script -Runtime dotnet -Channel 9.0 -InstallDir $install
-          "DOTNET_ROOT=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $install | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          & (Join-Path $install 'dotnet.exe') --list-runtimes
-      - name: submit, or say why not
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:WINGET_TOKEN) {
-            Write-Host "::notice::WINGET_TOKEN is not configured, so this version is not submitted to winget."
-            exit 0
-          }
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          $base = "https://github.com/${{ github.repository }}/releases/download/v$version"
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          .\wingetcreate.exe update AntimatterStudios.rust-fs-erofs --version $version `
-            --urls "$base/rust-fs-erofs-$version-windows-x86_64.zip|x64" "$base/rust-fs-erofs-$version-windows-arm64.zip|arm64" `
-            --submit --token $env:WINGET_TOKEN
-
   publish-gate:
     needs: verify-tag
     runs-on: antimatter-vps-gate
