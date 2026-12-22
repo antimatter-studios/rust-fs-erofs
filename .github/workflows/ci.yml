@@ -463,6 +463,9 @@ jobs:
         # Here for the same reason: it runs vm-setup.sh's fetch against a stub
         # git, with no VM and no network (#289, #292).
         run: bash tests/scripts/vm-setup-fetch-retry.sh
+      - name: the wait for the container engine is bounded, and fails when none answers
+        # Here for the same reason: it asks a stub docker (#461).
+        run: python3 tests/scripts/wait-for-engine.py
       - name: The crate packages as release.yml packages it
         # release.yml's `cargo package --no-verify`, on every change, so a
         # release is not the first run to find the crate unpublishable. A git

@@ -378,6 +378,7 @@ tasks:
       - bash tests/scripts/test-term-stops-run.sh
       - bash tests/scripts/test-staticlib-target-dir.sh
       - bash tests/scripts/vm-setup-fetch-retry.sh
+      - python3 tests/scripts/wait-for-engine.py
 
   check:package:
     desc: Check that the crate packages for release
