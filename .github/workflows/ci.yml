@@ -99,7 +99,7 @@ on:
   # its review-bot ticks, so it reads as verified. Stacked pull requests
   # are how work arrives here.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -119,8 +119,10 @@ on:
 # because GitHub keeps one pending run per group even with cancelling off: a
 # second push sharing the group would replace the red run while it waits.
 # tests/scripts/test-red-runs-uncancelled.sh fails if that stops being so.
+# A run started by a label other than run-pipeline:true does no work, so it gets
+# a group of its own and cancels nothing.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'run-pipeline:true' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 permissions:
@@ -142,8 +144,53 @@ env:
   CI_GATE_NON_GATING: "fixtures guest-smoke cli-windows-x86_64 cli-windows-arm64 fixtures-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate unit-gate unit checks-gate checks"
 
 jobs:
+  # THE RUN-PIPELINE GATE (#457, the owner's decision of 2026-12-17): the one
+  # place a run decides whether it does the work. A draft without the label
+  # `run-pipeline:true` is held back: only this decision and ci-ok run, and
+  # ci-ok FAILS naming why, because a skipped required check reads as passing.
+  # The label runs a draft's whole pipeline; marking it ready does too.
+  # `labeled` fires for every label: a run started by another one is ignored.
+  # It does no work, cancels nothing (see concurrency) and does not report as
+  # ci-ok, so the commit keeps the verdict of its real run.
+  # tests/scripts/run-pipeline-gate.py runs this step for every event.
+  run-pipeline:
+    # A hosted runner: the gate runner's job-started hook refuses any job
+    # not named gate or <work job>-gate, and this job is named run-pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      ignored: ${{ steps.decide.outputs.ignored }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. A draft without the label is held back, and a run
+          # started by any other label is ignored.
+          run=true ignored=false
+          if [ "$EVENT" = pull_request ]; then
+            if [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+              run=false
+            fi
+            case "$ACTION" in
+              labeled|unlabeled)
+                if [ "$LABEL" != run-pipeline:true ]; then
+                  run=false ignored=true
+                fi ;;
+            esac
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "ignored=$ignored" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED ignored=$ignored)" >> "$GITHUB_STEP_SUMMARY"
+
   changes-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -162,9 +209,9 @@ jobs:
   # (test, test-arm64) run only when the answer is true, and
   # ci-ok accepts their skip when, and only when, it is false.
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: changes (does this need the full pipeline?)
-    needs: changes-gate
+    needs: [run-pipeline, changes-gate]
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     # Reading which pull requests are stacked on this one, and its labels;
     # and, for a push to main, the merge queue's runs.
@@ -269,7 +316,8 @@ jobs:
   # test green against it. This job fails, naming each package and both
   # versions, so the agent reads the log and runs cargo update.
   are-dependency-updated-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -281,8 +329,8 @@ jobs:
 
   are-dependency-updated:
     name: are-dependency-updated
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: are-dependency-updated-gate
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, are-dependency-updated-gate]
     runs-on: ${{ needs.are-dependency-updated-gate.outputs.runner }}
     timeout-minutes: 15
     steps:
@@ -315,8 +363,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   unit-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -327,11 +375,11 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.reuse != 'true')
     name: unit (no tools, no VM)
     # Needs changes only so that re-running changes re-runs it too, and it
     # runs whatever changes says.
-    needs: [changes, unit-gate]
+    needs: [run-pipeline, changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -457,8 +505,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   fixtures-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -469,9 +517,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   fixtures:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
     name: fixtures (harness VM, x86_64 KVM)
-    needs: [changes, fixtures-gate]
+    needs: [run-pipeline, changes, fixtures-gate]
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
@@ -566,8 +614,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   test-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: fixtures
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, fixtures]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -578,9 +626,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   test:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: test (x86_64, oracles in the VM)
-    needs: [fixtures, test-gate]
+    needs: [run-pipeline, fixtures, test-gate]
     runs-on: ${{ needs.test-gate.outputs.runner }}
     timeout-minutes: 90
     steps:
@@ -687,8 +735,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   test-arm64-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: fixtures
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, fixtures]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -699,9 +747,9 @@ jobs:
         run: runner-gate pick linux-arm64
 
   test-arm64:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: test (aarch64, no KVM on this runner)
-    needs: [fixtures, test-arm64-gate]
+    needs: [run-pipeline, fixtures, test-arm64-gate]
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
@@ -788,8 +836,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   guest-smoke-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -805,9 +853,9 @@ jobs:
   # run here: every test it would run already runs in the jobs above, and a
   # developer on a Mac runs it themselves (`chore test:vm`).
   guest-smoke:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
     name: guest smoke (the guest boots and the guest tooling answers)
-    needs: [changes, guest-smoke-gate]
+    needs: [run-pipeline, changes, guest-smoke-gate]
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -866,8 +914,8 @@ jobs:
   # winsymlinks:nativestrict, or `ln -s` copies the file and mkfs never
   # meets the symlink it is meant to leave out.
   cli-windows-x86_64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
-    needs: [changes]
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -878,9 +926,9 @@ jobs:
         run: runner-gate pick windows-x64
 
   cli-windows-x86_64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
     name: cli (Windows windows-x86_64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-x86_64-gate]
+    needs: [run-pipeline, changes, cli-windows-x86_64-gate]
     runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -978,8 +1026,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   cli-windows-arm64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
-    needs: [changes]
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -990,9 +1038,9 @@ jobs:
         run: runner-gate pick windows-arm64
 
   cli-windows-arm64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.reuse != 'true')
     name: cli (Windows windows-arm64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-arm64-gate]
+    needs: [run-pipeline, changes, cli-windows-arm64-gate]
     runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -1089,8 +1137,8 @@ jobs:
   # succeeded would be skipped itself — and a skipped required check
   # never reports at all.
   checks-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.reuse != 'true')
+    needs: [run-pipeline, changes]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -1104,10 +1152,10 @@ jobs:
   # the one before it. The last step fails the job unless each succeeded; the benchmark alone may be skipped,
   # and only where this run's plan leaves it out.
   checks:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.reuse != 'true')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.reuse != 'true')
     name: checks (cli, semver, benchmark)
     # Needs changes so that re-running changes re-runs it.
-    needs: [changes, checks-gate]
+    needs: [run-pipeline, changes, checks-gate]
     runs-on: ${{ needs.checks-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -1236,8 +1284,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   ci-ok-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, are-dependency-updated, are-dependency-updated-gate]
+    if: (needs.run-pipeline.outputs.run == 'true') && always()
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, are-dependency-updated, are-dependency-updated-gate]
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -1248,9 +1296,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    name: ci-ok
-    needs: [changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate, are-dependency-updated, are-dependency-updated-gate]
+    if: always()
+    name: ${{ needs.run-pipeline.outputs.ignored == 'true' && 'ci-ok (label ignored)' || 'ci-ok' }}
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, fixtures-gate, fixtures, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, checks-gate, checks, ci-ok-gate, are-dependency-updated, are-dependency-updated-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -1271,7 +1319,22 @@ jobs:
           # reused, and every job but changes and the gates' own is skipped
           # by design (scripts/ci-reuse-queue-result.sh).
           REUSE_RUN: ${{ needs.changes.outputs.reuse == 'true' && needs.changes.outputs.reuse_run || '' }}
-        run: echo "$NEEDS" | bash scripts/ci-verdict.sh
+          # run-pipeline's answer (#457). Not true means nothing was tested:
+          # a failure, unless another label started this run, which then
+          # does not report as ci-ok (the job's name).
+          RUN: ${{ needs.run-pipeline.outputs.run }}
+          IGNORED: ${{ needs.run-pipeline.outputs.ignored }}
+        run: |
+          set -euo pipefail
+          if [ "$IGNORED" = true ]; then
+            echo "::notice::a label other than run-pipeline:true changed, so this run decides nothing"
+            exit 0
+          fi
+          if [ "$RUN" != true ]; then
+            echo "::error::the pipeline did not run (a draft without the run-pipeline:true label); add the label to run it, or mark the pull request ready for review"
+            exit 1
+          fi
+          echo "$NEEDS" | bash scripts/ci-verdict.sh
       # WHAT THE JOB HELD, memory and disk, even when a step failed: the
       # reading worth having is the one from the run that went wrong.
       - name: Memory the job held

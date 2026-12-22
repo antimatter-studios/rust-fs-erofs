@@ -84,7 +84,7 @@ for name, job in jobs.items():
     if name.endswith("-gate") and any(line.startswith("runner-gate pick ") for line in script_lines):
         omissions.add("*-gate")
         continue
-    if name in {"changes", "below", "ci-ok"} or re.search(r"\b(?:windows|macos)-", labels):
+    if name in {"changes", "below", "ci-ok", "run-pipeline"} or re.search(r"\b(?:windows|macos)-", labels):
         omissions.add(name)
         continue
     if re.search(r"\blinux-arm64\b", labels):
