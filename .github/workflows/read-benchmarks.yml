@@ -2,7 +2,7 @@ name: EROFS read benchmarks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
     branches: [main]
     paths:
       - ".github/workflows/read-benchmarks.yml"
@@ -31,8 +31,46 @@ env:
   BENCH_EROFS_UTILS_REV: d3fbccba6e409c100843563b416c47cd82c87ca0
 
 jobs:
+  # The run-pipeline gate (#457), as in ci.yml: a draft without the label
+  # `run-pipeline:true`, or a run started by any other label, does no work.
+  run-pipeline:
+    # A hosted runner: the gate runner's job-started hook refuses any job
+    # not named gate or <work job>-gate, and this job is named run-pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      ignored: ${{ steps.decide.outputs.ignored }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. A draft without the label is held back, and a run
+          # started by any other label is ignored.
+          run=true ignored=false
+          if [ "$EVENT" = pull_request ]; then
+            if [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+              run=false
+            fi
+            case "$ACTION" in
+              labeled|unlabeled)
+                if [ "$LABEL" != run-pipeline:true ]; then
+                  run=false ignored=true
+                fi ;;
+            esac
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "ignored=$ignored" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED ignored=$ignored)" >> "$GITHUB_STEP_SUMMARY"
+
   report-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -50,8 +88,8 @@ jobs:
           fi
 
   report:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: report-gate
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, report-gate]
     runs-on: ${{ needs.report-gate.outputs.label }}
     timeout-minutes: 30
     permissions:
@@ -222,8 +260,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   deploy:
-    needs: [report-gate, report]
-    if: needs.report.outputs.pages == 'true'
+    needs: [run-pipeline, report-gate, report]
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.report.outputs.pages == 'true')
     runs-on: ${{ needs.report-gate.outputs.label }}
     timeout-minutes: 10
     permissions:
