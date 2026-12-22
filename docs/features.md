@@ -78,6 +78,8 @@ would hide a removal that was really a regression to fix.
 | 512-byte blocks with 16 KiB compressed pclusters | Supported | 0.7.0 (#392) | | `fs::tests::reads_512_byte_blocks_with_16_kib_pclusters` |
 | Legacy LZ4 compressed files with trailing zero padding | Supported | 0.7.0 (#392) | | `fs::tests::reads_an_all_hole_legacy_compressed_file` |
 | Damaged images: the files the kernel reads are read with its bytes, the ones it cannot are refused | Supported for a destroyed superblock, directory block, inode block or compressed pcluster, and a truncated image | 0.7.0 (#315) | #311 | `damaged_images_kernel.rs` |
+| Long-lived streaming reader for an inode; keeps the compressed index open and reuses one block buffer across chunks | Supported | 0.9.0 (#448) | #446 | `src/fs.rs` unit tests, `lookup_allocations.rs` |
+| Superblock fields after `packed_nid` and allocation-free CRC32C verification | Supported | 0.9.0 (#449) | | `superblock_fields.rs` |
 
 ## Building an image
 
@@ -127,7 +129,7 @@ would hide a removal that was really a regression to fix.
 | Release tarballs: darwin-arm64, linux-x86_64 | Supported | 0.3.0 | | `release_attestation.rs` |
 | Release zips for Windows: windows-x86_64, windows-arm64, each dotted name a copy of `rust-fs-erofs.exe` | Supported | 0.4.1 (#185) | | `release_attestation.rs` |
 | The tools tested on Windows, from the release zip (`cli-windows` job) | Supported | 0.4.1 (#185) | | `tests/cli/test-*.sh` |
-| The tools published to winget | Upcoming: the release job submits each version, but the package is not registered with winget yet | | #281 | |
+| The tools published to winget | Not supported, by decision: the tools are installed on Windows from the Scoop bucket, and winget is only for the Windows drivers | 0.9.1 (#452) | #281 | `winget_manifests.rs` |
 | `fs.erofs` `export PATH DEST` | Supported: bounded single-file transfer, SHA-256, stdout, replacement refusal and atomic publication; directories, symlinks and special files refused | 0.5.0 (#226) | #224 | `cli_export_kernel.rs`, `cli_docs.rs` |
 | `fs.erofs` recursive export | Supported: shared TreeSource traversal, per-item reports, depth bound, directory merging and existing-file refusal; symlinks require `--preserve=links` and special files are skipped | 0.5.0 (#237) | #232 | `cli_export_tree_kernel.rs` |
 | `fs.erofs` recursive export policy regression coverage | Supported: exact depth bounds, directory merging, replacement refusal, image offsets and unchanged single-file commands, against the kernel | 0.5.0 (#242) | | `cli_export_tree_kernel.rs` |
