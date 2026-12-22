@@ -469,31 +469,23 @@ fn the_winget_checks_recognise_the_shapes_they_refuse() {
     );
 }
 
-/// A release submits itself: the job waits for the zips it points at, names
-/// this package, and has one URL per architecture the manifests declare.
+/// The command-line tools reach Windows users through the Scoop bucket, and
+/// winget is only for the Windows drivers (#281), so a release submits
+/// nothing to winget.
 #[test]
-fn the_release_submits_each_later_version_to_winget() {
+fn the_release_submits_nothing_to_winget() {
     let workflow = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml"),
     )
     .unwrap();
-    let job = workflow
-        .split("\n  winget:\n")
-        .nth(1)
-        .expect("release.yml has no winget job");
-    // `cli` IS THE JOB THAT MAKES BOTH ZIPS. The `-gate` job beside it
-    // picks its runner, and what this asserts is the dependency: the job
-    // waits for the zips it points at before it reads their checksums.
     assert!(
-        job.contains("needs: [cli, winget-gate]\n"),
-        "the job does not wait for the zips"
+        workflow.contains("\n  cli:\n"),
+        "release.yml has no cli job, so this read the wrong file"
     );
-    for wanted in [
-        "wingetcreate.exe update AntimatterStudios.rust-fs-erofs",
-        "rust-fs-erofs-$version-windows-x86_64.zip|x64",
-        "rust-fs-erofs-$version-windows-arm64.zip|arm64",
-        "secrets.WINGET_TOKEN",
-    ] {
-        assert!(job.contains(wanted), "the job does not name {wanted}");
+    for refused in ["wingetcreate", "WINGET_TOKEN", "\n  winget:\n"] {
+        assert!(
+            !workflow.contains(refused),
+            "release.yml still names {refused:?}"
+        );
     }
 }
