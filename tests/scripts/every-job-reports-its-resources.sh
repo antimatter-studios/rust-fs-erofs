@@ -52,6 +52,7 @@ for path in sorted(glob.glob('.github/workflows/*.yml')):
             for miss in re.findall(r'(?:(?<![\w./-])|(?<![\w./-])\./)(scripts/[\w.-]+\.sh)', r):
                 if not pathlib.Path(miss).is_file() and miss not in bad:
                     bad.append(f'{path} job {name}: runs {miss}, which is not in the tree')
-print('\n'.join(bad))
+for line in bad:
+    print(line)
 sys.exit(bool(bad))
 PY
