@@ -774,7 +774,7 @@ tasks:
       # place, has nothing to resolve to until it is put there. From the
       # pinned checkout's HEAD, so what the guest runs is what `chore
       # siblings` pinned and nothing uncommitted. The crate itself comes
-      # from crates.io at the exact release Cargo.toml pins.
+      # from crates.io at the release Cargo.lock records.
       - |
         set -eu
         [ -x ../fs-linux-test-harness/scripts/vm.sh ] || {
