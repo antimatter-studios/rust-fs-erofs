@@ -82,41 +82,21 @@ grep -q 'bash scripts/ci-verdict.sh' "$wf" && ok || bad "ci-ok judges with ci-ve
 grep -q 'bash tests/scripts/ci-verdict.sh' "$wf" && ok || bad "the unit job runs this test"
 grep -q '^  workflow_dispatch:' "$wf" && ok || bad "ci.yml has a workflow_dispatch trigger"
 grep -q '^  pull_request:' "$wf" && ok || bad "ci.yml runs on pull_request"
-# One exception, the draft switch (owner, 2026-12-04): a draft pull request
-# takes no runner, and ready_for_review starts the full pipeline. It skips the
-# whole run, never one leg, so it is allowed only as this exact job-level
-# condition -- on the root job and on the always() jobs that would otherwise
-# start without it -- and is true on every event but a draft pull request.
-# Every other event or profile condition, on a job or a step, still counts.
-READY_PR="github.event_name != 'pull_request' || !github.event.pull_request.draft"
-event_gates() { # file -> lines gated on a profile or the event, the draft switch aside
-  # The draft switch is removed exactly as scripts/check-ready-ci-gate.sh
-  # removes it for rust-fs-core's checker: the guard alone, the guard in
-  # front of always(), or the guard in front of the condition the job
-  # already had. Only what is left can be a condition on a profile or the
-  # event, and a joint condition that is not written that way is counted,
-  # not guessed at. The switch is a JOB condition: the same text on a step
-  # is not the switch, and still counts.
-  awk -v guard="$READY_PR" '
-    !/^[[:space:]]+if:/ { next }
-    /^    if: / {
-      line = substr($0, 9)
-      if (line == guard) next
-      always = "(" guard ") && always()"
-      if (line == always) next
-      prefix = "(" guard ") && ("
-      if (substr(line, 1, length(prefix)) == prefix && substr(line, length(line)) == ")")
-        line = substr(line, length(prefix) + 1, length(line) - length(prefix) - 1)
-      if (line ~ /profile|github\.event_name/) print
-      next
-    }
-    { if ($0 ~ /profile|github\.event_name/) print }
-  ' "$1" | wc -l
+# A job or step says nothing about the event itself. Whether a run does the
+# work at all is one job's decision, run-pipeline (#457): a draft pull request
+# is held back unless it carries the label `run-pipeline:true`, and ci-ok
+# fails on one that is. Every other job reads that answer, and
+# tests/scripts/run-pipeline-gate.py runs the decision and ci-ok's own step
+# for every kind of event.
+RUN="needs.run-pipeline.outputs.run == 'true'"
+OLD_SWITCH="github.event_name != 'pull_request' || !github.event.pull_request.draft"
+event_gates() { # file -> how many `if:` lines read a profile or the event
+  grep -cE '^[[:space:]]+if:.*(profile|github\.event_name)' "$1"
 }
 n="$(event_gates "$wf")"
-[ "$n" -eq 0 ] && ok || bad "no job or step is gated on a profile or the event, the draft switch aside (found $n)"
-grep -qxF "    if: $READY_PR" "$wf" && ok || bad "ci.yml's root job carries the draft switch"
-# The exception is that guard and nothing near it.
+[ "$n" -eq 0 ] && ok || bad "no job or step is gated on a profile or the event (found $n)"
+grep -qxF "    if: $RUN" "$wf" && ok || bad "ci.yml's root job reads the run-pipeline decision"
+python3 tests/scripts/run-pipeline-gate.py && ok || bad "drafts run only with run-pipeline:true, and ci-ok fails without it"
 gate_case() { # want condition
   local f; f="$(mktemp)"
   printf 'jobs:\n  a:\n%s\n' "$2" > "$f"
@@ -124,15 +104,15 @@ gate_case() { # want condition
   if { [ "$1" = allowed ] && [ "$got" -eq 0 ]; } || { [ "$1" = counted ] && [ "$got" -ne 0 ]; }; then ok
   else bad "event gate [$2]: wanted $1, found $got"; fi
 }
-gate_case allowed "    if: $READY_PR"
-gate_case allowed "    if: ($READY_PR) && always()"
-gate_case counted "        if: $READY_PR"                                   # on a step
+gate_case allowed "    if: $RUN"
+gate_case allowed "    if: ($RUN) && always()"
+gate_case counted "    if: $OLD_SWITCH"
+gate_case counted "    if: ($OLD_SWITCH) && always()"
+gate_case counted "        if: $OLD_SWITCH"                                 # on a step
 gate_case counted "    if: github.event_name == 'pull_request'"
 gate_case counted "    if: github.event_name != 'pull_request'"
 gate_case counted "    if: github.event_name == 'merge_group' && always()"
-gate_case counted "    if: ($READY_PR) && needs.changes.outputs.reuse != 'true'"
-gate_case counted "    if: $READY_PR && always()"                          # unparenthesised: || binds looser
-gate_case counted "    if: (github.event_name != 'pull_request') && always()"
+gate_case counted "    if: ($RUN) && (github.event_name != 'pull_request')"
 gate_case counted "    if: inputs.profile == 'quick'"
 [ ! -e scripts/ci-profile.sh ] && ok || bad "scripts/ci-profile.sh is gone, so nothing can choose a quick profile"
 
