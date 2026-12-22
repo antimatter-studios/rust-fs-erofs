@@ -357,6 +357,7 @@ tasks:
       - >-
         bash scripts/prove.sh
         --not-covered "*-gate: GitHub runner selection"
+        --not-covered "run-pipeline: GitHub event and label decision"
         --not-covered "changes: GitHub event and diff classification"
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"

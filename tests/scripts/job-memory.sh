@@ -167,12 +167,12 @@ def key(step, want):
     return ""
 
 # The jobs that measure nothing: a *-gate job only picks a runner
-# (`runner-gate pick`) and ci-ok only judges the others, so neither has work
-# of its own to sample. The Windows jobs build and test on a Windows runner,
+# (`runner-gate pick`), run-pipeline only decides whether the others run, and
+# ci-ok only judges them, so none has work of its own to sample. The Windows jobs build and test on a Windows runner,
 # where Git Bash has no cgroup v2 memory files at all: there is nothing there
 # to measure.
 def light(name):
-    return name == "ci-ok" or name.endswith("-gate") or name.startswith("cli-windows")
+    return name in ("ci-ok", "run-pipeline") or name.endswith("-gate") or name.startswith("cli-windows")
 
 bad, heavy = [], 0
 for name, block in jobs:

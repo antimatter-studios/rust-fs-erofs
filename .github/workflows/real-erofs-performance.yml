@@ -3,7 +3,7 @@ name: real EROFS performance
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -24,8 +24,46 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The run-pipeline gate (#457), as in ci.yml: a draft without the label
+  # `run-pipeline:true`, or a run started by any other label, does no work.
+  run-pipeline:
+    # A hosted runner: the gate runner's job-started hook refuses any job
+    # not named gate or <work job>-gate, and this job is named run-pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      ignored: ${{ steps.decide.outputs.ignored }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. A draft without the label is held back, and a run
+          # started by any other label is ignored.
+          run=true ignored=false
+          if [ "$EVENT" = pull_request ]; then
+            if [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+              run=false
+            fi
+            case "$ACTION" in
+              labeled|unlabeled)
+                if [ "$LABEL" != run-pipeline:true ]; then
+                  run=false ignored=true
+                fi ;;
+            esac
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "ignored=$ignored" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED ignored=$ignored)" >> "$GITHUB_STEP_SUMMARY"
+
   benchmark-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'antimatter-vps-gate' }}
     timeout-minutes: 1
     outputs:
@@ -36,9 +74,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   benchmark:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: real Android partition build comparison
-    needs: benchmark-gate
+    needs: [run-pipeline, benchmark-gate]
     runs-on: ${{ needs.benchmark-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
