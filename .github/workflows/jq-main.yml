@@ -1,0 +1,65 @@
+name: jq on main
+
+# The Windows CLI job's jq, kept where every branch can read it (#453). A cache
+# saved by a pull request or a merge queue branch is readable from that branch
+# alone, and a push to main that reuses the queue's result skips the Windows
+# job. Every three days or so, because GitHub drops a cache nothing has read
+# for seven.
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/install-jq-windows.sh
+      - .github/workflows/jq-main.yml
+  schedule:
+    - cron: '35 0 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jq-main
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick windows-x64
+
+  jq:
+    name: jq for main
+    needs: gate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ needs.gate.outputs.runner }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: Restore the kept jq
+        id: kept-jq
+        uses: actions/cache/restore@v4
+        with:
+          path: tmp/kept-jq
+          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          restore-keys: jq-windows-amd64-
+      - name: Install jq for the CLI tests
+        run: scripts/install-jq-windows.sh tmp/kept-jq
+      - name: Keep the verified jq
+        if: steps.kept-jq.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tmp/kept-jq
+          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096

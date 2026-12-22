@@ -944,18 +944,26 @@ jobs:
           $prefix = Join-Path $PWD 'tmp\cli-windows'
           Expand-Archive -Path $env:ZIP -DestinationPath $prefix -Force
           Join-Path $prefix 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # KEPT FOR AN OUTAGE of GitHub's release storage (#453). Any earlier
+      # entry will do: the installer checks the copy against its pinned
+      # SHA-256 and refuses one that differs. Saved as soon as it is verified,
+      # so a later failure in this job does not lose it. jq-main.yml keeps the
+      # copy on main, the one every branch can read.
+      - name: Restore the kept jq
+        id: kept-jq
+        uses: actions/cache/restore@v4
+        with:
+          path: tmp/kept-jq
+          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          restore-keys: jq-windows-amd64-
       - name: Install jq for the CLI tests
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'erofs-cli-test-tools'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $jq = Join-Path $dir 'jq.exe'
-          Invoke-WebRequest -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile $jq
-          $expected = '7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab'
-          if ((Get-FileHash -Algorithm SHA256 $jq).Hash.ToLowerInvariant() -ne $expected) { throw 'jq checksum mismatch' }
-          & $jq --version
-          if ($LASTEXITCODE -ne 0) { throw 'jq failed to start' }
-          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: scripts/install-jq-windows.sh tmp/kept-jq
+      - name: Keep the verified jq
+        if: steps.kept-jq.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tmp/kept-jq
+          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
       - name: test:cli, the tools from the zip
         id: tier
         env:
