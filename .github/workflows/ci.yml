@@ -589,6 +589,11 @@ jobs:
       - name: Set up KVM and QEMU
         if: steps.whole.outputs.good != 'true'
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        if: steps.whole.outputs.good != 'true'
+        run: scripts/wait-for-engine.sh
       - name: chore fixtures
         if: steps.whole.outputs.good != 'true'
         run: chore fixtures
@@ -697,6 +702,10 @@ jobs:
             sudo chmod +x "$path"
             echo "poisoned $path"
           done
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        run: scripts/wait-for-engine.sh
       - name: chore test
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
@@ -882,6 +891,10 @@ jobs:
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: Set up KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        run: scripts/wait-for-engine.sh
       - name: The guest boots, and its tooling answers
         run: chore guest-smoke
       - name: Keep the tier logs

@@ -113,6 +113,11 @@ jobs:
       - name: Set up KVM and QEMU
         if: steps.whole.outputs.good != 'true'
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        if: steps.whole.outputs.good != 'true'
+        run: scripts/wait-for-engine.sh
       - name: chore fixtures
         if: steps.whole.outputs.good != 'true'
         run: chore fixtures
