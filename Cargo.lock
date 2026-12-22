@@ -9,12 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "am-lz4-flex"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e99a8b1acf1c1749062af7f82b410d72b36c15def030f7e2b6e3454f235aa57"
-
-[[package]]
 name = "anstyle"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -510,7 +504,6 @@ dependencies = [
 name = "rust-fs-erofs"
 version = "0.9.0"
 dependencies = [
- "am-lz4-flex",
  "clap",
  "crc32c",
  "flate2",
@@ -520,6 +513,7 @@ dependencies = [
  "lzma-rs",
  "lzzzz",
  "rust-fs-core",
+ "rust-lz4-flex",
  "ruzstd",
  "saphyr",
  "sha2 0.11.3",
@@ -527,6 +521,12 @@ dependencies = [
  "toml",
  "xattr",
 ]
+
+[[package]]
+name = "rust-lz4-flex"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de79f2dfd2c0b9ed899114be9028255504fb20d453b5db4bd2e6044fa6a50d2f"
 
 [[package]]
 name = "rustc_version"
