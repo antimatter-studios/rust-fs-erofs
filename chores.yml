@@ -172,8 +172,18 @@ chore_min_version: 0.10.0
 #                                                   Harness v0.11.1: 1,401 l /
 #                                                   73,003 B in run 46193723244;
 #                                                   1,600 l / 84,000 B is ~14% over.
-#     scripts    41 l /  1,710 B   50 l /  2,300 B  ~20%. 39 l / 1,615 B in the
-#                                                   merge-queue run 45747874005,
+#     scripts    61 l /  2,720 B   73 l /  3,250 B  ~20%. Measured in the
+#                                                   merge-queue run 51082319616
+#                                                   (main at 56a9da1), every guard
+#                                                   passing; run 51065386813 printed
+#                                                   63 l / 2,798 B before #452
+#                                                   removed one. The budget was
+#                                                   58 l / 2,700 B, which left no
+#                                                   room for the next guard (#460).
+#                                                   Before that, 41 l / 1,710 B
+#                                                   against 50 l / 2,300 B: 39 l /
+#                                                   1,615 B in the merge-queue run
+#                                                   45747874005,
 #                                                   plus the 2 l of
 #                                                   no-whole-image-reads.sh
 #                                                   (#302). Before that, 29 l /
@@ -957,7 +967,7 @@ tasks:
     cmds:
       - |
         set -eu
-        ../rust-fs-core/scripts/tier.sh test:scripts scripts 58 2700 -- bash -c '
+        ../rust-fs-core/scripts/tier.sh test:scripts scripts 73 3250 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
