@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - scripts/install-jq-windows.sh
+      - scripts/newest-jq.sh
       - .github/workflows/jq-main.yml
   schedule:
     - cron: '35 0 * * 1,4'
@@ -45,21 +46,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+      - name: Name the newest jq
+        id: newest-jq
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(bash scripts/newest-jq.sh || echo unnamed)" >> "$GITHUB_OUTPUT"
       - name: Restore the kept jq
         id: kept-jq
         uses: actions/cache/restore@v4
         with:
           path: tmp/kept-jq
-          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          key: jq-windows-amd64-${{ steps.newest-jq.outputs.tag }}
           restore-keys: jq-windows-amd64-
       - name: Install jq for the CLI tests
+        id: install-jq
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: scripts/install-jq-windows.sh tmp/kept-jq
       - name: Keep the verified jq
-        if: steps.kept-jq.outputs.cache-hit != 'true'
+        if: steps.kept-jq.outputs.cache-hit != 'true' && steps.install-jq.outputs.fresh == 'true'
         uses: actions/cache/save@v4
         with:
           path: tmp/kept-jq
-          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          key: jq-windows-amd64-${{ steps.newest-jq.outputs.tag }}
       - name: Memory the job held
         if: always()
         run: scripts/job-memory.sh report 4096

@@ -993,25 +993,33 @@ jobs:
           Expand-Archive -Path $env:ZIP -DestinationPath $prefix -Force
           Join-Path $prefix 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       # KEPT FOR AN OUTAGE of GitHub's release storage (#453). Any earlier
-      # entry will do: the installer checks the copy against its pinned
-      # SHA-256 and refuses one that differs. Saved as soon as it is verified,
-      # so a later failure in this job does not lose it. jq-main.yml keeps the
-      # copy on main, the one every branch can read.
+      # entry will do: the installer uses the newest release, and accepts an
+      # older copy in an outage only if a published release has its SHA-256.
+      # Saved as soon as it is verified, so a later failure does not lose it.
+      # jq-main.yml keeps the copy on main, the one every branch can read.
+      - name: Name the newest jq
+        id: newest-jq
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(bash scripts/newest-jq.sh || echo unnamed)" >> "$GITHUB_OUTPUT"
       - name: Restore the kept jq
         id: kept-jq
         uses: actions/cache/restore@v4
         with:
           path: tmp/kept-jq
-          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          key: jq-windows-amd64-${{ steps.newest-jq.outputs.tag }}
           restore-keys: jq-windows-amd64-
       - name: Install jq for the CLI tests
+        id: install-jq
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: scripts/install-jq-windows.sh tmp/kept-jq
       - name: Keep the verified jq
-        if: steps.kept-jq.outputs.cache-hit != 'true'
+        if: steps.kept-jq.outputs.cache-hit != 'true' && steps.install-jq.outputs.fresh == 'true'
         uses: actions/cache/save@v4
         with:
           path: tmp/kept-jq
-          key: jq-windows-amd64-${{ hashFiles('scripts/install-jq-windows.sh') }}
+          key: jq-windows-amd64-${{ steps.newest-jq.outputs.tag }}
       - name: test:cli, the tools from the zip
         id: tier
         env:
