@@ -3920,8 +3920,9 @@ mod core_pin_parser {
 /// a commit nobody had finished testing. And GitHub keeps one pending run per
 /// concurrency group, so a third merge cancels a second one still queued even
 /// with cancelling switched off. So a push is a group of its own, keyed by its
-/// commit, and only an ordinary pull request's superseded run is cancelled.
-/// A `red:` run has its own commit group and survives the fix push;
+/// commit and its run because two runs can test one commit (#470), and only an
+/// ordinary pull request's superseded run is cancelled.
+/// A `red:` run has its own group too and survives the fix push;
 /// tests/scripts/test-red-runs-uncancelled.sh evaluates that for every event.
 #[test]
 fn ci_cancels_only_a_pull_requests_superseded_run() {
