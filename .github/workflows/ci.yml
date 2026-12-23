@@ -463,6 +463,9 @@ jobs:
         # Here for the same reason: it runs vm-setup.sh's fetch against a stub
         # git, with no VM and no network (#289, #292).
         run: bash tests/scripts/vm-setup-fetch-retry.sh
+      - name: the wait for the container engine is bounded, and fails when none answers
+        # Here for the same reason: it asks a stub docker (#461).
+        run: python3 tests/scripts/wait-for-engine.py
       - name: The crate packages as release.yml packages it
         # release.yml's `cargo package --no-verify`, on every change, so a
         # release is not the first run to find the crate unpublishable. A git
@@ -586,6 +589,11 @@ jobs:
       - name: Set up KVM and QEMU
         if: steps.whole.outputs.good != 'true'
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        if: steps.whole.outputs.good != 'true'
+        run: scripts/wait-for-engine.sh
       - name: chore fixtures
         if: steps.whole.outputs.good != 'true'
         run: chore fixtures
@@ -694,6 +702,10 @@ jobs:
             sudo chmod +x "$path"
             echo "poisoned $path"
           done
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        run: scripts/wait-for-engine.sh
       - name: chore test
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 scripts/test-rss.py run
@@ -879,6 +891,10 @@ jobs:
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: Set up KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # No engine, no job: a bounded wait, then a failure that names the runner
+      # and the engine's state (#461).
+      - name: The container engine answers
+        run: scripts/wait-for-engine.sh
       - name: The guest boots, and its tooling answers
         run: chore guest-smoke
       - name: Keep the tier logs

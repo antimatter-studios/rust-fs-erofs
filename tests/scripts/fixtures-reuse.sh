@@ -112,5 +112,31 @@ for part in ("test-disks/build-fixtures.sh", "test-disks/guest-build-images.sh",
     assert part in on["push"]["paths"], part
 PY
 
+# --- the container engine -------------------------------------------------------
+# Every job that builds the oracle image asks first whether the engine answers
+# (#461), under the same condition as the build, and right before it.
+python3 "$REPO/tests/scripts/wait-for-engine.py" && ok || fail "the wait for the container engine is wrong"
+python3 - "$REPO" <<'PY' && ok || fail "a job builds the oracle image without waiting for the container engine"
+import glob, re, sys, yaml
+root = sys.argv[1]
+tasks = yaml.safe_load(open(f"{root}/chores.yml"))["tasks"]
+builds = {n for n, t in tasks.items() if "scripts/oracle/build.sh" in str(t.get("before", ""))} | {"test", "guest-smoke"}
+assert "fixtures" in builds, "chore fixtures no longer builds the oracle image"
+found = set()
+for path in sorted(glob.glob(f"{root}/.github/workflows/*.yml")):
+    for name, job in yaml.safe_load(open(path))["jobs"].items():
+        steps = job.get("steps", [])
+        for at, step in enumerate(steps):
+            if not builds & set(re.findall(r"^\s*chore ([\w:-]+)", step.get("run", ""), re.M)):
+                continue
+            where = f"{path.rsplit('/', 1)[1]} jobs.{name}"
+            found.add(where)
+            before = steps[at - 1]
+            assert before.get("run", "").strip() == "scripts/wait-for-engine.sh", f"{where}: no wait right before {step['run']!r}"
+            assert before.get("if") == step.get("if"), f"{where}: the wait and the build have different conditions"
+            assert "continue-on-error" not in before, f"{where}: the wait may fail"
+assert {"ci.yml jobs.fixtures", "ci.yml jobs.test", "ci.yml jobs.guest-smoke", "fixtures-main.yml jobs.fixtures"} <= found, found
+PY
+
 [ "$fails" -eq 0 ] || exit 1
 echo "fixtures-reuse: all $passed checks passed"
