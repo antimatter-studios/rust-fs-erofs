@@ -154,7 +154,16 @@ chore_min_version: 0.10.0
 #                                                   oracle_writer.rs (#252-#263).
 #                                                   Was 529 l / 41,268 B for 87
 #                                                   tests against 700 l / 55,000
-#     kernel    349 l / 25,545 B  430 l / 31,000 B  ~20%. Run 41432903213's
+#     kernel    419 l / 53,785 B  670 l / 55,800 B  ~4% on bytes. The x86_64 job
+#               54 tests                            of the green merge-queue runs
+#                                                   51200466407 and 51496300029.
+#                                                   The budget is from #323: 638 l /
+#                                                   53,130 B, measured in the
+#                                                   harness guest with
+#                                                   layers_kernel.rs, plus ~5%.
+#                                                   Before that, 349 l / 25,545 B
+#                                                   against 430 l / 31,000 B:
+#                                                   run 41432903213's
 #                                                   kernel.log less oracle_writer
 #                                                   plus the four tests that moved
 #                                                   to writer_kernel.rs (#252-#263).
@@ -176,8 +185,17 @@ chore_min_version: 0.10.0
 #                                                   tests
 #     suite     771 l / 39,019 B  900 l / 50,000 B  measured COLD; warm in CI
 #               545 tests                           at 709 l, so ~17% on cold
-#     vm        898 l / 45,000 B  1,150 l / 60,000  measured COLD, from
-#               545 tests                       B   `vm:destroy` + `test:vm`:
+#     vm      1,401 l / 73,003 B  1,600 l / 84,000  ~14%. Run 46193723244, harness
+#               758 tests                       B   v0.11.1: every test passed, and
+#                                                   the run failed only on the
+#                                                   budget it had then, 1,400 l /
+#                                                   72,000 B. No CI job runs this
+#                                                   tier now, so no later run
+#                                                   measures it. Before that,
+#                                                   898 l / 45,000 B for 545 tests
+#                                                   against 1,150 l / 60,000 B,
+#                                                   measured COLD, from
+#                                                   `vm:destroy` + `test:vm`:
 #                                                   a fresh box, the erofs-utils
 #                                                   source build and a full
 #                                                   in-guest build, 695s. ~28%,
@@ -189,9 +207,6 @@ chore_min_version: 0.10.0
 #                                                   41432903213 with the builder's
 #                                                   tests (#252-#263); the budget
 #                                                   was 1,400 l / 72,000 B.
-#                                                   Harness v0.11.1: 1,401 l /
-#                                                   73,003 B in run 46193723244;
-#                                                   1,600 l / 84,000 B is ~14% over.
 #     scripts    61 l /  2,720 B   73 l /  3,250 B  ~20%. Measured in the
 #                                                   merge-queue run 51082319616
 #                                                   (main at 56a9da1), every guard
@@ -230,6 +245,13 @@ chore_min_version: 0.10.0
 #                                                   checks), so its budget adds
 #                                                   3 lines / 100 B; suites
 #                                                   remain CI-only.
+#     semver      9 l /    538 B   40 l /  4,000 B  one check, not a suite: its
+#                 1 check                           lines are fixed, and the room is
+#                                                   for a warning block. The checks
+#                                                   job of the green merge-queue run
+#                                                   51496300029. The budget is from
+#                                                   #172, on rust-fs-ext4's 11 l /
+#                                                   489 B for the same script (#475)
 #     android     8 l /    358 B   11 l /    470 B  the test alone, measured on
 #                 1 test                            the runner from a cold cargo
 #                                                   cache (android.yml run
