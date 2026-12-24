@@ -1776,12 +1776,14 @@ fn gating_chore_commands(
 /// The `scripts/test-targets.sh` selection a command runs the suite
 /// over, if it runs one in full. A `--skip` narrows the run to less than
 /// the selection, so a command carrying one does not count: `--skip
-/// fsck` would keep every file selected and every writer check gone.
+/// fsck` would keep every file selected and every writer check gone. Nor
+/// does a `--no-run` build (#474), which names the selection and runs none
+/// of it: counted, it would hide a tier that had stopped running.
 fn full_suite_selection(command: &str) -> Option<String> {
     if !(command.contains("scripts/test.sh") || command.contains("cargo test")) {
         return None;
     }
-    if command.contains("--skip") {
+    if command.contains("--skip") || command.split_whitespace().any(|w| w == "--no-run") {
         return None;
     }
     let (_, rest) = command.split_once("test-targets.sh ")?;
@@ -2092,6 +2094,18 @@ mod cross_validation_paths_rules {
     fn a_workflow_that_does_not_run_on_pull_requests_is_not_a_gate() {
         let wf = workflow("", "").replace("pull_request:", "push:");
         assert_eq!(found(&wf, CHORES), 0);
+    }
+
+    /// Building the tier's tests before its budget starts (#474) runs none
+    /// of them, so the build alone is no cross-validation.
+    #[test]
+    fn a_build_that_runs_nothing_is_not_a_gate() {
+        let chores = CHORES.replace(
+            "scripts/test.sh --locked",
+            "scripts/test.sh --locked --no-run",
+        );
+        assert_ne!(chores, CHORES);
+        assert_eq!(found(&workflow("", ""), &chores), 0);
     }
 
     #[test]
@@ -4078,6 +4092,19 @@ fn guest_budget_covers_the_measured_harness_run() {
 fn the_android_tier_compiles_before_its_budget_starts_counting() {
     let chores = read_or_panic(&manifest_dir().join("chores.yml"));
     if let Err(why) = tier_builds_outside_its_budget(&chores, "test:android", "android", "#195") {
+        panic!("{why}");
+    }
+}
+
+/// The oracle tier has it too (#474). It is the first `test-opt` tier in
+/// the x86_64 job since #408 moved the fixture readers after it, so on a
+/// cold cache it pays for that profile's build: 90 `Compiling` lines,
+/// 4,093 bytes, in run 51200466407. Counted there, a change to the
+/// dependency graph moves the tier's measurement with no test changed.
+#[test]
+fn the_oracle_tier_compiles_before_its_budget_starts_counting() {
+    let chores = read_or_panic(&manifest_dir().join("chores.yml"));
+    if let Err(why) = tier_builds_outside_its_budget(&chores, "test:oracle", "oracle", "#474") {
         panic!("{why}");
     }
 }
