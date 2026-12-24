@@ -31,18 +31,18 @@ builds uncompressed ones. Each is checked against
 
 ## Installation
 
-### From crates.io (when published)
+### From crates.io
 
 ```toml
 [dependencies]
-rust-fs-erofs = "0.4"
+rust-fs-erofs = "0.9"
 ```
 
 ### From source (workspace path-dep)
 
 ```toml
 [dependencies]
-fs-erofs = { path = "../rust-fs-erofs" }
+rust-fs-erofs = { path = "../rust-fs-erofs" }
 rust-fs-core = "0.7.1"   # the range this crate asks for, from crates.io
 ```
 
