@@ -123,17 +123,23 @@ chore_min_version: 0.10.0
 #     images     13 l /    684 B  120 l /  8,000 B  the first --release tier in
 #                 3 tests                           a job, so it pays the cold
 #                                                   build too: 73 l cold
-#     oracle    801 l / 80,427 B  900 l / 84,000 B  ~4% on bytes. The x86_64 job
-#               109 tests                           of the green merge-queue run
-#                                                   51200466407. 90 l / 4,093 B of
-#                                                   it are cargo's `Compiling`
-#                                                   lines: since #408 this is the
+#     oracle    707 l / 75,672 B  900 l / 84,000 B  ~11% on bytes. The x86_64 job
+#               109 tests                           of the green run 51588839596
+#                                                   (#474), where the build runs
+#                                                   before the tier, outside the
+#                                                   budget, so no dependency
+#                                                   `Compiling` lines are counted.
+#                                                   The row before #474 measured
+#                                                   801 l / 80,427 B in run
+#                                                   51200466407: 90 l / 4,093 B of
+#                                                   it were cargo's `Compiling`
+#                                                   lines, since #408 this is the
 #                                                   first test-opt tier in that
-#                                                   job, so it pays the cold build
+#                                                   job, so it paid the cold build
 #                                                   that `images` used to. The
-#                                                   rest of the growth is 5 new
-#                                                   tests and names that carry
-#                                                   their module since #353 (#473).
+#                                                   growth is 5 new tests and names
+#                                                   that carry their module since
+#                                                   #353 (#473).
 #                                                   Before that, 755 l / 66,725 B
 #                                                   against 900 l / 80,000 B, warm:
 #                                                   CI run 45750563176, with
