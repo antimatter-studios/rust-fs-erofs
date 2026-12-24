@@ -678,8 +678,15 @@ tasks:
     # the tier ends, however it ends and however it was
     # started — one boot for the tier. The `after_all` reaper is the net
     # for a run that never reached scripts/test.sh.
+    #
+    # BUILT FIRST, OUTSIDE THE BUDGET (#474), as test:unit is: the same
+    # command with `--no-run`. This is the first test-opt tier in the x86_64
+    # job, so on a cold cache it compiles that profile, and inside tier.sh
+    # that was 90 lines / 4,093 B of run 51200466407's log. tests/ci_profile.rs
+    # requires this step to build exactly what the tier runs.
     cmds:
       - scripts/tools.sh --check
+      - 'scripts/test.sh --locked --profile test-opt --no-run --quiet $(scripts/test-targets.sh oracle) --show-output'
       - '../rust-fs-core/scripts/tier.sh test:oracle oracle 900 84000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh oracle) --show-output'
       # 90: the 87 measured before the tools, plus tests/cli_mkfs_oracle.rs
       # and tests/cli_fs_oracle.rs's eight, less a margin. Only goes up.
