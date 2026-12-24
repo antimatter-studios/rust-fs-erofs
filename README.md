@@ -43,7 +43,7 @@ rust-fs-erofs = "0.4"
 ```toml
 [dependencies]
 fs-erofs = { path = "../rust-fs-erofs" }
-rust-fs-core = "=0.4.3"   # the release this crate pins, from crates.io
+rust-fs-core = "0.7.1"   # the range this crate asks for, from crates.io
 ```
 
 ### Building locally
@@ -58,7 +58,7 @@ cargo build --release
 chore test
 ```
 
-`rust-fs-core` comes from crates.io at the exact release `Cargo.toml` pins; `../rust-fs-core` is checked out only for its scripts. To build against a local core while changing both, put a `[patch.crates-io]` with `rust-fs-core = { path = "../rust-fs-core" }` in `.cargo/config.toml`, which is gitignored, and remove it before committing.
+`rust-fs-core` comes from crates.io, in the range `Cargo.toml` asks for and at the release `Cargo.lock` records; `../rust-fs-core` is checked out only for its scripts. To build against a local core while changing both, put a `[patch.crates-io]` with `rust-fs-core = { path = "../rust-fs-core" }` in `.cargo/config.toml`, which is gitignored, and remove it before committing.
 
 The command-line tools are behind the `cli` feature, so the library a consumer links gains nothing from them: `chore cli:install` builds them and stages them under every name in `tmp/cli/bin` (it prints the `PATH` line to use), and `chore test:cli` tests them as installed.
 
@@ -252,7 +252,7 @@ erofs-utils installs a `mkfs.erofs` too. Only one can be first on `PATH`; `rust-
 
 Symlinks, FIFOs, sockets and device nodes are written as what they are, and the names of a hardlinked file as one inode. A name or symlink target that is not UTF-8, and a device number Linux has no room for, are left out: each is named in the report's `skipped` list and warned about on stderr. On Windows a special file is left out too, and each name of a hardlinked file is copied. Use the library API (`mkfs::build_image_with(...)`) for full control over the on-disk shape (other codecs, big pclusters, xattrs, ACLs, prefix dictionary, COMPR_CFGS blob).
 
-The output is byte-deterministic given the same input tree and options — useful for reproducible builds.
+The output is byte-deterministic given the same input tree, options and dependency versions — useful for reproducible builds. A different release of the LZ4 encoders can choose different compressed bytes, so build with `--locked` to keep them.
 
 ## Read-write semantics
 

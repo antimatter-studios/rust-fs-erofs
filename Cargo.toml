@@ -114,8 +114,16 @@ tempfile = { version = "3", optional = true }
 # fork adds that mode over upstream's open HC work, offered in
 # PSeitz/lz4_flex#244. Pure Rust. Published as rust-lz4-flex until upstream
 # releases that change (#269); its library keeps the name lz4_flex, and the
-# alias lets it sit beside the 0.14 this crate decodes with. Exact, because
-# a new version can change the fixed-output search and so every image built.
+# alias lets it sit beside the 0.14 this crate decodes with.
+#
+# A range, not an exact pin (#415): Cargo.lock fixes the version this
+# repository's own builds use, and a consumer resolving afresh may get a
+# later 0.14.x. A new version can change the fixed-output search, and so the
+# compressed bytes of every LZ4HC image built. No test compares those bytes
+# with a stored copy. What an image must do is pass fsck.erofs and read back
+# as its source, here and in the kernel, which tests/lz4hc_writer.rs,
+# tests/cli_mkfs_oracle.rs and tests/cli_mkfs_kernel.rs check for the locked
+# version only.
 lz4_flex_hc = { package = "rust-lz4-flex", version = "0.14.0", default-features = false, features = ["std", "safe-decode"] }
 # Native C comparison is available only to explicit benchmark builds.
 lzzzz = { version = "2.0.0", optional = true }
