@@ -4629,3 +4629,233 @@ fn pull_request_workflows_hold_back_drafts() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A tier's output budget: lines, then bytes.
+type Budget = (u64, u64);
+
+/// The budget column of the table at the top of chores.yml, by tier.
+///
+/// The table runs from its `tier  measured  budget` header to the first
+/// bare `#`. A row starts in the tier column; its notes are indented past
+/// it. A row reads `NAME N l / N B  N l / N B  notes`, measured first, and
+/// the budget's `B` may wrap onto the next line. Anything else in the tier
+/// column is an error, never a row passed over.
+fn budget_table(chores: &str) -> Result<std::collections::BTreeMap<String, Budget>, String> {
+    fn number(word: Option<&str>) -> Option<u64> {
+        word?.replace(',', "").parse().ok()
+    }
+    fn row(line: &str) -> Option<(String, Budget)> {
+        let mut words = line.split_whitespace().peekable();
+        let name = words.next()?.to_string();
+        let mut columns = [(0, 0); 2];
+        for (at, column) in columns.iter_mut().enumerate() {
+            let lines = number(words.next())?;
+            if (words.next(), words.next()) != (Some("l"), Some("/")) {
+                return None;
+            }
+            *column = (lines, number(words.next())?);
+            if words.next_if_eq(&"B").is_none() && at == 0 {
+                return None;
+            }
+        }
+        Some((name, columns[1]))
+    }
+    let is_header = |line: &str| {
+        line.starts_with("#     tier ") && line.contains("measured") && line.contains("budget")
+    };
+    let mut rows = std::collections::BTreeMap::new();
+    for line in chores
+        .lines()
+        .skip_while(|line| !is_header(line))
+        .take_while(|line| line.trim_end() != "#")
+    {
+        let Some(text) = line.strip_prefix("#     ") else {
+            return Err(format!(
+                "cannot read this line of the budget table: {line:?}"
+            ));
+        };
+        if is_header(line) || text.starts_with(' ') {
+            continue;
+        }
+        let Some((name, budget)) = row(text) else {
+            return Err(format!(
+                "cannot read this row of the budget table: {line:?}"
+            ));
+        };
+        if rows.insert(name.clone(), budget).is_some() {
+            return Err(format!("the budget table has two rows for `{name}`"));
+        }
+    }
+    if rows.is_empty() {
+        return Err("chores.yml has no budget table".to_string());
+    }
+    Ok(rows)
+}
+
+/// Every `tier.sh LABEL TIER LINES BYTES -- ...` in `text`, as its tier and
+/// budget. Read from the lines rather than the parsed tasks, so a run in a
+/// key [`parse_chores`] does not follow is still held to the table. A
+/// `tier.sh` whose arguments are not that shape is an error.
+fn tier_budgets(text: &str) -> Result<Vec<(String, Budget)>, String> {
+    let mut found = Vec::new();
+    for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        for (_, arguments) in line
+            .match_indices("/tier.sh")
+            .map(|(at, name)| line.split_at(at + name.len()))
+        {
+            let words = shell_commands(arguments).swap_remove(0);
+            let words: Vec<&str> = words
+                .iter()
+                .map(String::as_str)
+                .skip_while(|w| w.starts_with("--refuse-"))
+                .collect();
+            let budget = match words[..] {
+                [_, tier, lines, bytes, "--", ..] => lines
+                    .parse()
+                    .ok()
+                    .zip(bytes.parse().ok())
+                    .map(|budget| (tier.to_string(), budget)),
+                _ => None,
+            };
+            found.push(
+                budget
+                    .ok_or_else(|| format!("cannot read a tier.sh budget in {:?}", line.trim()))?,
+            );
+        }
+    }
+    Ok(found)
+}
+
+/// Why the table in `chores` and the `tier.sh` budgets in `chores` and
+/// `workflows` (name, text) disagree: every disagreement, or `Ok`.
+fn budget_table_matches_the_tiers(
+    chores: &str,
+    workflows: &[(String, String)],
+) -> Result<(), String> {
+    let table = budget_table(chores)?;
+    let mut tiers = Vec::new();
+    for (name, text) in std::iter::once(("chores.yml", chores))
+        .chain(workflows.iter().map(|(n, t)| (n.as_str(), t.as_str())))
+    {
+        let budgets = tier_budgets(text).map_err(|why| format!("{name}: {why}"))?;
+        if name == "chores.yml" && budgets.is_empty() {
+            return Err("chores.yml runs no tier through tier.sh".to_string());
+        }
+        tiers.extend(budgets.into_iter().map(|(tier, b)| (name, tier, b)));
+    }
+    let wrong: Vec<String> = tiers
+        .iter()
+        .filter_map(|(name, tier, (lines, bytes))| match table.get(tier) {
+            None => Some(format!(
+                "`{tier}` has no row, and {name} passes tier.sh {lines} l / {bytes} B"
+            )),
+            Some(row) if *row != (*lines, *bytes) => Some(format!(
+                "`{tier}`'s row says {} l / {} B, and {name} passes tier.sh {lines} l / {bytes} B",
+                row.0, row.1
+            )),
+            Some(_) => None,
+        })
+        .collect();
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the budget table at the top of chores.yml disagrees with the budgets the tiers \
+         are held to (#475):\n  {}",
+        wrong.join("\n  ")
+    ))
+}
+
+/// THE BUDGET TABLE SAYS WHAT THE TIERS ARE HELD TO (#475). `tier.sh` reads
+/// its arguments and nothing reads the table, so a budget raised in the task
+/// alone left the kernel row 24,800 bytes behind with every run green.
+#[test]
+fn the_budget_table_states_the_budgets_the_tiers_pass() {
+    let chores = read_or_panic(&manifest_dir().join("chores.yml"));
+    let directory = manifest_dir().join(".github").join("workflows");
+    let mut workflows: Vec<(String, String)> = std::fs::read_dir(&directory)
+        .unwrap_or_else(|e| panic!("cannot list {}: {e}", directory.display()))
+        .map(|entry| entry.expect("a workflow directory entry").path())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, read_or_panic(&path))
+        })
+        .collect();
+    workflows.sort();
+    if let Err(why) = budget_table_matches_the_tiers(&chores, &workflows) {
+        panic!("{why}");
+    }
+}
+
+mod budget_table_rules {
+    use super::budget_table_matches_the_tiers;
+
+    const CHORES: &str = "\
+#     tier      measured          budget            headroom, and why
+#     unit      700 l / 47,680 B  830 l / 50,000 B  ~5% on bytes
+#               662 tests                           was 1 l / 1 B
+#     vm        898 l / 45,000 B  1,600 l / 84,000  the unit wraps
+#               545 tests                       B
+#
+#     after     the table
+tasks:
+  test:unit:
+    cmds:
+      - 'A=1 bash ../rust-fs-core/scripts/tier.sh test:unit unit 830 50000 -- true'
+  test:vm:
+    cmds:
+      - |
+        # it's a comment: ../rust-fs-core/scripts/tier.sh
+        ../rust-fs-core/scripts/tier.sh \"test:vm (guest)\" vm 1600 84000 -- \\
+          true
+";
+
+    /// The verdict on [`CHORES`] with `from` replaced by `to`.
+    fn after(from: &str, to: &str) -> Result<(), String> {
+        let chores = CHORES.replacen(from, to, 1);
+        assert_ne!(chores, CHORES, "{from:?} is not in the fixture");
+        budget_table_matches_the_tiers(&chores, &[])
+    }
+
+    fn refused(from: &str, to: &str, because: &str) {
+        let why = after(from, to).expect_err("the mutated input passed");
+        assert!(why.contains(because), "{why}");
+    }
+
+    #[test]
+    fn an_agreeing_table_passes() {
+        assert_eq!(budget_table_matches_the_tiers(CHORES, &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_difference_in_lines_or_bytes_on_either_side_fails() {
+        refused("830 l", "829 l", "`unit`'s row says 829 l / 50000 B");
+        refused("84,000", "84,001", "`vm`'s row says 1600 l / 84001 B");
+        refused("unit 830 ", "unit 831 ", "passes tier.sh 831 l / 50000 B");
+        refused("1600 84000", "1600 9", "passes tier.sh 1600 l / 9 B");
+    }
+
+    #[test]
+    fn a_workflows_own_tier_run_is_held_to_the_table() {
+        let run = "run: bash ../rust-fs-core/scripts/tier.sh test:unit unit 830 1 -- true";
+        let ci = [("ci.yml".to_string(), run.to_string())];
+        let why = budget_table_matches_the_tiers(CHORES, &ci).unwrap_err();
+        assert!(why.contains("ci.yml passes tier.sh 830 l / 1 B"), "{why}");
+    }
+
+    #[test]
+    fn a_missing_or_repeated_row_fails() {
+        refused("#     vm ", "#        ", "`vm` has no row");
+        refused("#     vm ", "#     unit ", "two rows for `unit`");
+        refused("measured  ", "", "no budget table");
+    }
+
+    #[test]
+    fn what_cannot_be_read_fails() {
+        refused("830 l / 50,000 B", "830 l", "cannot read this row");
+        refused("830 l", "many l", "cannot read this row");
+        refused("unit 830 50000", "unit 830", "cannot read a tier.sh budget");
+        refused("unit 830", "unit $MAX", "cannot read a tier.sh budget");
+        refused("vm 1600 84000", "vm", "cannot read a tier.sh budget");
+    }
+}
