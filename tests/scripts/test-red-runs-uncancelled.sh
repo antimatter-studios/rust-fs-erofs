@@ -13,7 +13,13 @@
 # Keyed by the commit, not only by the pull request: GitHub keeps one pending
 # run per group even with cancelling off, so a second push to a red: pull
 # request sharing the first one's group would replace a red run still waiting
-# for a runner.
+# for a runner. A label event starts a second run of the same commit, so two
+# runs of one red: commit must not share a group either.
+#
+# A RUN THAT IS NOT A PULL REQUEST'S IS A GROUP OF ITS OWN (#470). Every push,
+# merge_group and workflow_dispatch run is wanted, two on one commit included
+# (a release tag on the head of main): in one group the second waits, with no
+# jobs, for the first to finish, and a third would replace the second.
 #
 # The concurrency expressions are evaluated here as GitHub evaluates them
 # (startsWith ignores case; && and || return an operand; null reads as '';
@@ -71,8 +77,10 @@ def render(template, ctx):
         return template
     return re.sub(r"\$\{\{(.*?)\}\}", lambda m: text(evaluate(m.group(1), ctx)), template)
 
+run_ids = iter(range(1000, 10**6))
+
 def run(event_name, title=None, head="a" * 40):
-    ctx = {"workflow": "CI", "event_name": event_name, "sha": head[::-1],
+    ctx = {"workflow": "CI", "event_name": event_name, "sha": head[::-1], "run_id": next(run_ids),
            "ref": "refs/heads/main", "ref_name": "main", "head_ref": "", "event": {}}
     if title is not None:
         ctx.update(ref="refs/pull/7/merge", ref_name="7/merge", head_ref="fix/run-end-bound")
@@ -95,6 +103,20 @@ if red_group == fix_group:
 for event in ("push", "merge_group"):
     if run(event)[1]:
         problems.append("a %s run is cancelled by a newer one" % event)
+
+# Two runs of one commit: `run` gives each call a run_id of its own and, unless
+# told otherwise, the same commit.
+RED = "red: the run-end bound is checked"
+if run("pull_request", RED)[0] == run("pull_request", RED)[0]:
+    problems.append("two runs of one red: commit share group %r, so the second waits for the first" % red_group)
+OTHER_EVENTS = ("push", "merge_group", "workflow_dispatch")
+if run("workflow_dispatch")[1]:
+    problems.append("a workflow_dispatch run is cancelled by a newer one")
+for i, event in enumerate(OTHER_EVENTS):
+    for other in OTHER_EVENTS[i:]:
+        group = run(event)[0]
+        if group == run(other)[0]:
+            problems.append("a %s run and a %s run of one commit share group %r, so the second waits for the first" % (event, other, group))
 if problems:
     sys.exit("\n".join("FAIL  " + p for p in problems))
 PY

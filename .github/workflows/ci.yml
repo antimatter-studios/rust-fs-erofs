@@ -113,16 +113,21 @@ on:
 
 # A newer push to a pull request cancels the run still going on the older one,
 # except while the pull request's title starts "red:". Such a pull request
-# holds only its failing test, and its run is the red evidence: it gets a group
-# of its own commit and is never cancelled, so the push that adds the fix, made
-# after the title loses "red:", cannot cancel it either. Keyed by the commit
-# because GitHub keeps one pending run per group even with cancelling off: a
-# second push sharing the group would replace the red run while it waits.
-# tests/scripts/test-red-runs-uncancelled.sh fails if that stops being so.
+# holds only its failing test, and its run is the red evidence: each of its runs
+# gets a group of its own and is never cancelled, so the push that adds the fix,
+# made after the title loses "red:", cannot cancel it either.
+#
+# A run that is not a pull request's gets a group of its own too (#470): every
+# push, merge queue and manual run is wanted. Both are keyed by the run, not by
+# the commit: GitHub runs one at a time per group and keeps one waiting, even
+# with cancelling off, so a second run of one commit would wait for the first
+# to finish, and a third would replace the second.
+# tests/scripts/test-red-runs-uncancelled.sh fails if any of this stops being so.
+#
 # A run started by a label other than run-pipeline:true does no work, so it gets
 # a group of its own and cancels nothing.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'run-pipeline:true' && format('-label-{0}', github.run_id) || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ (github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, 'red:')) && format('-run-{0}', github.run_id) || '' }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'run-pipeline:true' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 permissions:
