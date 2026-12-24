@@ -461,8 +461,8 @@ jobs:
         # and every tier starts its tests through the wrapper it holds.
         run: bash tests/scripts/test-term-stops-run.sh
       - name: chore staticlib copies the archive from where cargo built it
-        # Here for the same reason: it needs no fixture and no sibling, and it
-        # builds a stand-in crate in seconds.
+        # Here for the same reason: it needs no fixture, only the rust-fs-core
+        # sibling, and it builds a stand-in crate in seconds.
         run: bash tests/scripts/test-staticlib-target-dir.sh
       - name: vm-setup's erofs-utils fetch retries, and falls back to its second source
         # Here for the same reason: it runs vm-setup.sh's fetch against a stub

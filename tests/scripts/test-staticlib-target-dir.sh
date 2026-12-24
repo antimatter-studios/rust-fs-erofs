@@ -16,7 +16,9 @@
 # THE CRATE IS A STAND-IN of one function under the real package name, in a
 # sandbox with a stand-in ../rust-fs-core beside it. What is under test is where
 # the archive lands, which does not depend on what is in it, so this builds in
-# seconds and needs no sibling: it can run on every pull request.
+# seconds and can run on every pull request. The stand-in core holds the real
+# one's check-c-abi-symbols.sh, which the task runs in place (#479), so the
+# rust-fs-core sibling has to be checked out.
 #
 # TRIPLE is the host's: a Linux runner cannot build for the Apple triple the
 # task names by default.
@@ -34,6 +36,8 @@ fail() { echo "FAIL  $*" >&2; fails=$((fails + 1)); }
 # task that provides it.
 command -v chore >/dev/null 2>&1 || { echo "FAIL  chore is not on PATH (core's install-chore action)" >&2; exit 1; }
 command -v cargo >/dev/null 2>&1 || { echo "FAIL  cargo is not on PATH (rust-toolchain.toml names the toolchain)" >&2; exit 1; }
+core_check="$REPO/../rust-fs-core/scripts/check-c-abi-symbols.sh"
+[ -f "$core_check" ] || { echo "FAIL  no $core_check (chore siblings checks rust-fs-core out)" >&2; exit 1; }
 triple="$(rustc -vV | sed -n 's/^host: //p')"
 [ -n "$triple" ] || { echo "FAIL  rustc -vV names no host triple" >&2; exit 1; }
 
@@ -53,9 +57,9 @@ export CARGO_HOME="$sandbox/cargo-home"
 crate=""
 fresh_crate() {
     crate="$sandbox/$1/rust-fs-erofs"
-    mkdir -p "$crate/src" "$crate/include" "$crate/scripts" "$sandbox/$1/rust-fs-core/include"
+    mkdir -p "$crate/src" "$crate/include" "$sandbox/$1/rust-fs-core/include" "$sandbox/$1/rust-fs-core/scripts"
     cp "$REPO/chores.yml" "$REPO/rust-toolchain.toml" "$crate/"
-    cp "$REPO/scripts/check-c-abi-symbols.sh" "$crate/scripts/"
+    cp "$core_check" "$sandbox/$1/rust-fs-core/scripts/"
     printf 'int fs_erofs_target_dir_probe(void);\n' > "$crate/include/$LIB.h"
     printf 'int fs_core_target_dir_probe(void);\n' > "$sandbox/$1/rust-fs-core/include/fs_core.h"
     # [workspace] stops cargo walking up into this repository's own manifest.
