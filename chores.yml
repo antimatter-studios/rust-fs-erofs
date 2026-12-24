@@ -427,7 +427,7 @@ tasks:
         cargo build --locked --lib --features ffi
         core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
         target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -r .target_directory)"
-        bash scripts/check-c-abi-symbols.sh "$target_dir/debug/libfs_erofs.a" include/fs_erofs.h "$core_h"
+        bash ../rust-fs-core/scripts/check-c-abi-symbols.sh "$target_dir/debug/libfs_erofs.a" include/fs_erofs.h "$core_h"
 
   test:staged-cli:
     desc: Build and test the command-line tools from this checkout
@@ -1055,7 +1055,7 @@ tasks:
         cp "$target_dir/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a" "{{.OUT}}/lib{{.LIBNAME}}.a"
       - 'cp include/{{.LIBNAME}}.h "{{.OUT}}/include/{{.LIBNAME}}.h"'
       # The C ABI is in the library that was BUILT, not only in the header (#444).
-      - 'bash scripts/check-c-abi-symbols.sh "{{.OUT}}/lib{{.LIBNAME}}.a" include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
+      - 'bash ../rust-fs-core/scripts/check-c-abi-symbols.sh "{{.OUT}}/lib{{.LIBNAME}}.a" include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
       # Shipping fs_core.h is ours: the header we emit #includes it, so a
       # consumer handed only fs_erofs.h cannot compile.
       - 'cp "../rust-fs-core/include/fs_core.h" "{{.OUT}}/include/fs_core.h"'
