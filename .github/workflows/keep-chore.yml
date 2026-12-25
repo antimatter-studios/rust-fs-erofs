@@ -1,0 +1,19 @@
+name: keep-chore
+
+# A verified copy of chore on main, for a release storage outage
+# (rust-fs-core#658). install-chore falls back on that copy, but GitHub serves
+# a cache to every branch only when main saved it, and drops one nothing has
+# used for seven days; pushes to main here have been further apart than that.
+# Tuesday and Friday leave no gap over four days. The platforms and the
+# install are rust-fs-core's (keep-chore.yml).
+on:
+  schedule:
+    - cron: '47 1 * * 2,5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@latest
