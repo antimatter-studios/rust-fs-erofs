@@ -379,6 +379,11 @@ vars:
   # guest run gets a private disk-backed temporary directory.
   # v0.11.1: ci-setup-linux.sh leaves an already read-write /dev/kvm alone,
   # so a runner with no udev daemon passes setup.
+  # v0.17.0: the retired guest engine is removed, so QEMU is the only engine;
+  # FLTH_ENGINE defaults to qemu and any other value is refused, and host
+  # setup installs no retired engine or plugins. Guest provisioning lives in
+  # the harness's guest/ directory (harness #355). This repository's CI
+  # already ran QEMU-only and now leaves FLTH_ENGINE at its default.
   # latest: follow the harness's moving tag (owner policy, 2026-12-04), so
   # no pull request pins a release. The install-virtiofsd refs in
   # .github/workflows say @latest too. `chore siblings` and

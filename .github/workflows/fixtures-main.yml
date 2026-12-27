@@ -31,7 +31,6 @@ concurrency:
 env:
   CI_APT_WRAPPER: sudo
   FLTH_SHARED_MEMORY: 2G
-  FLTH_ENGINE: qemu
 
 jobs:
   gate:

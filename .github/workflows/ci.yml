@@ -138,7 +138,6 @@ env:
   CARGO_TERM_COLOR: always
   # Keep the shared guest within the runner’s 4 GiB per-job limit.
   FLTH_SHARED_MEMORY: 2G
-  FLTH_ENGINE: qemu
   # Declare conditional jobs to core's static ci-gate contract. This permits
   # their scheduling condition only -- a change to documentation alone skips
   # the jobs that boot the VM or read its fixtures, and every job but changes
