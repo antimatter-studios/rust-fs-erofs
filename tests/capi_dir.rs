@@ -314,6 +314,31 @@ fn a_name_filling_the_dirent_buffer_stays_nul_terminated() {
 }
 
 #[test]
+fn a_name_longer_than_the_dirent_buffer_is_refused_not_truncated() {
+    // `fs_erofs_dirent_t` has one length byte and char[256], so 255 bytes is
+    // the largest name it can carry without losing bytes or colliding with
+    // another name. A 256-byte name must fail the open rather than come back
+    // as its 255-byte prefix.
+    let long = "x".repeat(256);
+    let img = temp_image(DiskImage::build(dir(vec![(long.as_str(), file(b"n"))]), 12));
+    let fs = unsafe { fs_erofs_mount(img.path.as_ptr()) };
+    assert!(!fs.is_null(), "{}", capi_last_error());
+
+    let iter = open_dir(fs, "/");
+    assert!(
+        iter.is_null(),
+        "a 256-byte name cannot fit fs_erofs_dirent_t, so dir_open must fail"
+    );
+    assert_eq!(fs_erofs_last_errno(), ERANGE);
+    assert!(
+        capi_last_error().contains("256") && capi_last_error().contains("255"),
+        "the error should name the name and limit: {}",
+        capi_last_error()
+    );
+    unsafe { fs_erofs_umount(fs) };
+}
+
+#[test]
 fn non_ascii_names_pass_through_byte_for_byte() {
     // The ABI declares `char name[256]` and makes no encoding promise
     // beyond "whatever mkfs stored". Round-trip UTF-8 to prove no
