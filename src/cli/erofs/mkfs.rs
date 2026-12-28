@@ -221,6 +221,22 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
     }
 
     let source_path = Path::new(source);
+    let output_path = Path::new(output);
+    let write_error = |e| CliError::failed(format!("writing {}: {e}", output_path.display()));
+    // Never follow a pre-existing symlink at OUTPUT: writing through it would
+    // replace whatever file it names, which may not even be writable by the
+    // caller. A regular existing output is replaced by rename below.
+    match std::fs::symlink_metadata(output_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(write_error(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "is a symlink; refusing to follow it to another file",
+            )));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(write_error(e)),
+    }
     let compression = matches.get_one::<Codec>("compress").copied();
     let mut walk = Walk {
         compression,
@@ -247,12 +263,10 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         },
         ..BuildOptions::default()
     };
-    let output_path = Path::new(output);
     let output_dir = output_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let write_error = |e| CliError::failed(format!("writing {}: {e}", output_path.display()));
     // Finish the build before replacing an existing output. It may also be
     // one of the source files, and a failed source read must leave it intact.
     let mut temp = tempfile::Builder::new();
@@ -275,16 +289,11 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
     file.read_exact(&mut bytes).map_err(read_error)?;
     let sb = Superblock::parse(&bytes)
         .map_err(|e| CliError::failed(format!("reading back the superblock: {e}")))?;
-    if let Err(e) = image.persist_noclobber(output_path) {
-        if e.error.kind() != io::ErrorKind::AlreadyExists {
-            return Err(write_error(e.error));
-        }
-        // Write through an existing symlink or hard link as File::create did.
-        let mut image = e.file;
-        image.as_file_mut().rewind().map_err(write_error)?;
-        let mut output = File::create(output_path).map_err(write_error)?;
-        io::copy(image.as_file_mut(), &mut output).map_err(write_error)?;
-    }
+    // Publish by rename, which replaces a regular file atomically and never
+    // opens or follows a symlink that may have appeared at OUTPUT.
+    image
+        .persist(output_path)
+        .map_err(|e| write_error(e.error))?;
     let block_size = sb.block_size();
     if !quiet {
         eprintln!(

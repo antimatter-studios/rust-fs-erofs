@@ -141,6 +141,100 @@ fn the_report_is_read_back_from_the_image_it_describes() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_existing_output_symlink_is_refused_and_its_target_is_untouched() {
+    use std::os::unix::fs::symlink;
+
+    let src = scratch("output-symlink-src");
+    write_tree(&src, &[("a", b"alpha".to_vec())]);
+    let dir = scratch("output-symlink");
+
+    // A link to a file that already has contents: following it would truncate
+    // that file before writing the image over it.
+    let present = dir.join("present");
+    std::fs::write(&present, b"do not overwrite me").unwrap();
+    let present_link = dir.join("present.img");
+    symlink(&present, &present_link).unwrap();
+    let out = tool("mkfs.erofs")
+        .arg("-q")
+        .arg(&present_link)
+        .arg(&src)
+        .output()
+        .expect("run mkfs.erofs");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("symlink"),
+        "the refusal should name the symlink: {}",
+        stderr(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&present).unwrap().as_bytes(),
+        b"do not overwrite me",
+        "the symlink's target was overwritten"
+    );
+    assert!(std::fs::symlink_metadata(&present_link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+
+    // A dangling link: following it would create the target.
+    let absent = dir.join("absent");
+    let absent_link = dir.join("absent.img");
+    symlink(&absent, &absent_link).unwrap();
+    let out = tool("mkfs.erofs")
+        .arg("-q")
+        .arg(&absent_link)
+        .arg(&src)
+        .output()
+        .expect("run mkfs.erofs");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("symlink"),
+        "the refusal should name the symlink: {}",
+        stderr(&out)
+    );
+    assert!(
+        !absent.exists(),
+        "the dangling symlink's target was created"
+    );
+    assert!(std::fs::symlink_metadata(&absent_link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn an_existing_regular_output_is_replaced() {
+    let src = scratch("replace-src");
+    write_tree(&src, &[("a", b"alpha".to_vec())]);
+    let img = image_path("replace-existing");
+    let first = tool("mkfs.erofs")
+        .arg("-q")
+        .arg(&img)
+        .arg(&src)
+        .output()
+        .expect("run mkfs.erofs");
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert!(std::fs::metadata(&img).unwrap().len() > 0);
+
+    let replacement_src = scratch("replace-src-second");
+    write_tree(&replacement_src, &[("big", pattern(100_000, 9))]);
+    let second = tool("mkfs.erofs")
+        .arg("-q")
+        .arg(&img)
+        .arg(&replacement_src)
+        .output()
+        .expect("run mkfs.erofs");
+    assert!(second.status.success(), "{}", stderr(&second));
+    let fs = open_image_path(Path::new(&img));
+    assert_eq!(read_all(&fs, "/big"), pattern(100_000, 9));
+    assert!(
+        fs.lookup_path("/a").is_err(),
+        "stale entry from first image"
+    );
+}
+
 #[test]
 fn text_and_quiet_print_nothing_on_success() {
     let src = scratch("quiet-src");
