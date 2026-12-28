@@ -53,7 +53,7 @@ typedef struct {
 typedef struct {
     uint64_t inode;
     uint8_t  file_type;   /* fs_erofs_file_type_t */
-    uint8_t  name_len;
+    uint8_t  name_len;    /* 1..=255 bytes */
     char     name[256];   /* null-terminated */
 } fs_erofs_dirent_t;
 
@@ -108,6 +108,9 @@ int fs_erofs_stat(fs_erofs_fs_t *fs, const char *path, fs_erofs_attr_t *attr);
 
 typedef struct fs_erofs_dir_iter fs_erofs_dir_iter_t;
 
+/* Open a directory for iteration. Returns NULL on failure; fs_erofs_last_errno()
+ * is ERANGE if a directory entry name does not fit the 255-byte limit of
+ * fs_erofs_dirent_t, rather than returning a truncated name. */
 fs_erofs_dir_iter_t *fs_erofs_dir_open(fs_erofs_fs_t *fs, const char *path);
 const fs_erofs_dirent_t *fs_erofs_dir_next(fs_erofs_dir_iter_t *iter);
 void fs_erofs_dir_close(fs_erofs_dir_iter_t *iter);

@@ -247,19 +247,23 @@ fn fill_attr(out: &mut fs_erofs_attr_t, inode: &Inode) {
     out.file_type = mode_to_abi(inode.mode) as u32;
 }
 
-fn dir_entry_to_abi(e: &crate::dir::DirEntry) -> fs_erofs_dirent_t {
+/// Convert an on-disk entry to the fixed-size C struct, or report its name
+/// length when it exceeds the 255 bytes the struct can hold.
+fn dir_entry_to_abi(e: &crate::dir::DirEntry) -> Result<fs_erofs_dirent_t, usize> {
+    if e.name.len() > 255 {
+        return Err(e.name.len());
+    }
     let mut name = [0 as c_char; 256];
-    let copy = e.name.len().min(255);
-    for (i, &b) in e.name[..copy].iter().enumerate() {
+    for (i, &b) in e.name.iter().enumerate() {
         name[i] = b as c_char;
     }
-    name[copy] = 0;
-    fs_erofs_dirent_t {
+    name[e.name.len()] = 0;
+    Ok(fs_erofs_dirent_t {
         inode: e.nid,
         file_type: e.file_type,
-        name_len: copy as u8,
+        name_len: e.name.len() as u8,
         name,
-    }
+    })
 }
 
 fn mount_from_device(dev: Arc<dyn BlockRead>, context: &str) -> *mut fs_erofs_fs_t {
@@ -505,13 +509,34 @@ pub unsafe extern "C" fn fs_erofs_dir_open(
                 return std::ptr::null_mut();
             }
             let entries = match fs.read_dir(&inode) {
-                Ok(es) => es
-                    .iter()
-                    // EROFS includes "." and ".." in its on-disk listing;
-                    // FSKit synthesizes those, so drop them here.
-                    .filter(|e| e.name != b"." && e.name != b"..")
-                    .map(dir_entry_to_abi)
-                    .collect(),
+                Ok(es) => {
+                    let mut entries = Vec::with_capacity(es.len());
+                    for e in es
+                        .iter()
+                        // EROFS includes "." and ".." in its on-disk listing;
+                        // FSKit synthesizes those, so drop them here.
+                        .filter(|e| e.name != b"." && e.name != b"..")
+                    {
+                        match dir_entry_to_abi(e) {
+                            Ok(entry) => entries.push(entry),
+                            Err(len) => {
+                                // Truncating would lose bytes and could make two
+                                // names collide in the caller, so refuse the
+                                // listing instead.
+                                set_err_msg(
+                                    &format!(
+                                        "dir_open {}: entry name is {len} bytes, longer than \
+                                         the 255-byte ABI limit",
+                                        shown(path)
+                                    ),
+                                    ERANGE,
+                                );
+                                return std::ptr::null_mut();
+                            }
+                        }
+                    }
+                    entries
+                }
                 Err(e) => {
                     set_err_from(&e, &format!("read directory {}", shown(path)));
                     return std::ptr::null_mut();
