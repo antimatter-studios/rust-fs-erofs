@@ -169,7 +169,7 @@ fn an_existing_output_symlink_is_refused_and_its_target_is_untouched() {
         stderr(&out)
     );
     assert_eq!(
-        std::fs::read(&present).unwrap(),
+        std::fs::read_to_string(&present).unwrap().as_bytes(),
         b"do not overwrite me",
         "the symlink's target was overwritten"
     );
