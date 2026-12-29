@@ -499,7 +499,7 @@ jobs:
         # record left is the one line the terminal got. `if: always()` because
         # the run worth reading is the one that failed.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-unit
           path: tmp/logs/*.log
@@ -612,7 +612,7 @@ jobs:
             fixtures.tar.gz
             fixtures.sha256
           key: ${{ steps.key.outputs.key }}
-      - uses: actions/upload-artifact@v4
+      - uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: fixtures
           path: test-disks/erofs-*.img
@@ -738,7 +738,7 @@ jobs:
           report-disk-usage: 'true'
       - name: Keep the tier logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-x86_64
           path: tmp/logs/*.log
@@ -839,7 +839,7 @@ jobs:
           report-disk-usage: 'true'
       - name: Keep the tier logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-aarch64
           path: tmp/logs/*.log
@@ -905,7 +905,7 @@ jobs:
         # The smoke writes its detail to tmp/logs/guest-smoke.log and prints
         # a verdict, like every other tier.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-guest-smoke
           path: tmp/logs/*.log
@@ -1050,7 +1050,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored cli 697
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-x86_64
           path: tmp/logs/*.log
@@ -1150,7 +1150,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored cli 697
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-arm64
           path: tmp/logs/*.log
@@ -1261,7 +1261,7 @@ jobs:
         # Not before the tier ran: there is no log then, and this step's red
         # would hide the real one.
         if: always() && steps.tier.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli
           path: tmp/logs/*.log
@@ -1288,7 +1288,7 @@ jobs:
       - name: Report peak test RSS
         if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
         uses: ./.github/actions/report-test-rss
-      - uses: actions/upload-artifact@v4
+      - uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         if: ${{ !cancelled() && steps.stateless.outcome != 'skipped' }}
         with:
           name: test-rss-stateless
@@ -1299,7 +1299,7 @@ jobs:
         run: |
           set -o pipefail
           cargo bench --locked --features bench-reuse,bench-liblz4 --bench erofs_lz4hc 2>&1 | tee lz4hc-benchmark.txt
-      - uses: actions/upload-artifact@v4
+      - uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         if: always() && steps.benchmark.outcome != 'skipped'
         with:
           name: erofs-lz4hc-benchmark

@@ -140,7 +140,7 @@ jobs:
         run: cat tmp/real-erofs-lz4hc/benchmark.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Keep benchmark report and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: real-erofs-lz4hc-benchmark
           path: tmp/real-erofs-lz4hc/
