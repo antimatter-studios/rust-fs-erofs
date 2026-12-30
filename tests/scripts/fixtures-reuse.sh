@@ -80,7 +80,8 @@ def steps(path):
 ci, main = steps("ci.yml"), steps("fixtures-main.yml")
 # ci.yml adds one step, the upload, just before the report that is every job's last.
 assert ci[-1]["name"] == main[-1]["name"] == "Memory the job held", "the report is not last"
-assert ci[:-2] + ci[-1:] == main and "upload-artifact" in ci[-2]["uses"], "the two fixtures jobs differ"
+expected_upload = "antimatter-studios/rust-fs-core/.github/actions/upload-artifact@"
+assert ci[:-2] + ci[-1:] == main and ci[-2]["uses"].startswith(expected_upload), "the two fixtures jobs differ or do not upload through rust-fs-core's action"
 by = {s.get("name"): s for s in ci}
 key = "${{ steps.key.outputs.key }}"
 assert by["Fixtures built before"]["with"]["key"] == key

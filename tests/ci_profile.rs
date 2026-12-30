@@ -981,8 +981,26 @@ fn needs_of(job: &Yaml) -> Vec<String> {
     }
 }
 
-/// Whether `step` is an `actions/<action>` step whose `with.name` is `artifact`.
+/// Whether `step` uses the artifact action `action` with `with.name` `artifact`.
+///
+/// An upload goes through rust-fs-core's shared action, which waits for the
+/// artifact service before uploading (#680); a direct
+/// `actions/upload-artifact` is refused. The download stays GitHub's action.
 fn is_artifact_step(step: &Yaml, action: &str, artifact: &str) -> bool {
+    let expected = match action {
+        "upload-artifact" => "antimatter-studios/rust-fs-core/.github/actions/upload-artifact@",
+        _ => return is_direct_artifact_step(step, action, artifact),
+    };
+    field(step, "uses")
+        .and_then(Yaml::as_str)
+        .is_some_and(|uses| uses.starts_with(expected))
+        && field(step, "with")
+            .and_then(|with| field(with, "name"))
+            .and_then(Yaml::as_str)
+            == Some(artifact)
+}
+
+fn is_direct_artifact_step(step: &Yaml, action: &str, artifact: &str) -> bool {
     field(step, "uses")
         .and_then(Yaml::as_str)
         .is_some_and(|uses| uses.starts_with(&format!("actions/{action}@")))
