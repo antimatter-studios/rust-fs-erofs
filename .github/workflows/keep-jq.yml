@@ -1,0 +1,21 @@
+name: keep-jq
+
+# A COPY OF JQ ON THE DEFAULT BRANCH, FOR AN OUTAGE (#487, rust-fs-core#687).
+# install-jq falls back on the last copy it verified when the release storage
+# is down. GitHub serves a cache entry to every branch only when the default
+# branch saved it, and drops one nothing has used for seven days. A push to
+# main can reuse a merge queue run's result and skip the Windows CLI job
+# (scripts/ci-reuse-queue-result.sh), so a schedule keeps a copy on main:
+#
+#   uses: antimatter-studios/rust-fs-core/.github/workflows/keep-jq.yml@latest
+on:
+  schedule:
+    - cron: '41 2 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/keep-jq.yml@latest
