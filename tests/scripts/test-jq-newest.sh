@@ -1,159 +1,171 @@
 #!/usr/bin/env bash
-# The Windows CLI job uses the newest jq, and trusts no sum from the cache
-# (#458).
 #
-# External tools resolve to their newest release at run time. So nothing here
-# names a jq version, and what a jq is checked against comes from the project
-# that published it: the releases API, or the release's own sha256sum.txt. A
-# kept copy may be of an older release, and is good only while a published
-# release has its SHA-256. A sum kept beside it in the cache proves nothing,
-# because whoever can replace the one can replace the other.
+# test-jq-newest.sh -- NO WORKFLOW, ACTION OR SCRIPT FIXES A JQ VERSION (#487,
+# rust-fs-core#687).
 #
-# test-jq-kept-copy.sh holds the outage, tampering and nothing-kept cases.
-# `curl` is a stub: the API and the release storage are up or down apart, as
-# they are on GitHub, where different hosts serve them.
+# External tools are not pinned: rust-fs-core's install-jq action resolves the
+# newest jq release at run time and checks it against the checksums that
+# release publishes. A version, a versioned release URL or a SHA-256 written
+# here would hold the jobs on an old jq again.
+#
+# Every file under .github and scripts is read. A line that is only a comment
+# pins nothing and is not judged, and neither is the ref of the install-jq
+# action, which is a version of the action and not of jq. A SHA-256 counts as
+# jq's when its line, or the workflow step holding it, names jq.
+#
+# The check is proven on samples before it is trusted, and it fails when it
+# finds no mention of jq at all: that is a check reading the wrong files.
 #
 #   bash tests/scripts/test-jq-newest.sh
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-INSTALLER="$REPO/scripts/install-jq-windows.sh"
 fails=0
-bad() { fails=$((fails + 1)); echo "FAIL  $*" >&2; }
+fail() { echo "FAIL  $*" >&2; fails=$(( fails + 1 )); }
 
-# --- 1. No jq version and no jq checksum is written down. ------------------
-pins="$(cd "$REPO" && {
-    grep -rnE 'jq-[0-9]+\.[0-9]' .github scripts
-    grep -rnE '\b[0-9a-f]{64}\b' .github scripts | grep -i 'jq'
-} | sort -u)"
-[ -z "$pins" ] || bad "a jq release is pinned: $pins"
+python3 -c 'import yaml' \
+    || { echo "FAIL  python3 with its yaml module is required (scripts/tools.sh)" >&2; exit 1; }
 
-# --- 2. The installer, with the network stubbed. ---------------------------
-[ -f "$INSTALLER" ] || { bad "scripts/install-jq-windows.sh is missing"; exit 1; }
+work="$(mktemp -d "${TMPDIR:-/tmp}/jq-newest.XXXXXX")" || { echo "FAIL  no sandbox" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
 
-SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT HUP INT TERM
-asset=jq-windows-amd64.exe
-newest=jq-99.0 older=jq-98.0
-sum() { sha256sum < "$1" | cut -d' ' -f1; }
+# check ROOT -> prints `file:line: what: text` for each pin under ROOT/.github
+# and ROOT/scripts. Exits 0 with none, 1 with any, 2 when nothing read mentions
+# jq.
+check() {
+    python3 - "$1" <<'PY'
+import pathlib, re, sys, yaml
 
-for tag in "$newest" "$older"; do
-    mkdir -p "$SANDBOX/storage/$tag"
-    printf '#!/bin/sh\necho %s\n' "$tag" > "$SANDBOX/storage/$tag/$asset"
-    echo "$(sum "$SANDBOX/storage/$tag/$asset")  $asset" > "$SANDBOX/storage/$tag/sha256sum.txt"
-done
-new="$SANDBOX/storage/$newest/$asset" old="$SANDBOX/storage/$older/$asset"
-printf '#!/bin/sh\necho %s\n' forged > "$SANDBOX/forged"
+root = pathlib.Path(sys.argv[1])
+JQ = re.compile(r"(?<![a-z0-9])jq(?![a-z0-9])", re.I)
+ACTION_REF = re.compile(r"install-jq@[^\s\"']+")
+SHA256 = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", re.I)
+URL = re.compile(r"/jq/releases/(?:download|tags?)/[^/\s\"']*\d", re.I)
+VERSION = re.compile(
+    r"(?<![a-z0-9])jq(?:[-_ ]?version)?[^\w\n]{0,4}v?\d+\.\d+"
+    r"|(?<![a-z0-9])jq(?![a-z0-9]).*--version[ =]+[\"']?v?\d", re.I)
+INPUT = re.compile(r"^\s*(?:jq[-_])?version:\s*[\"']?(?:jq-)?v?\d", re.I)
 
-# The API's answers, laid out as it lays them out. The list starts with the
-# older release: its order is by date, and an old series can be patched last.
-python3 - "$SANDBOX" "$asset" "$newest" "$(sum "$new")" "$older" "$(sum "$old")" <<'PY'
-import json, sys
-box, asset, newest, new_sum, older, old_sum = sys.argv[1:]
-def release(tag, digest):
-    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": [
-        {"name": "jq-linux-amd64", "digest": "sha256:" + "0" * 64},
-        {"name": asset, "digest": "sha256:" + digest},
-        {"name": "sha256sum.txt", "digest": "sha256:" + "1" * 64}],
-        "body": f'"name": "{asset}", "digest": "sha256:{"2" * 64}"'}
-both = {newest: release(newest, new_sum), older: release(older, old_sum)}
-json.dump([both[older], both[newest]], open(box + "/list.json", "w"), indent=2)
-json.dump(both[newest], open(box + "/latest.json", "w"), indent=2)
-for tag, doc in both.items():
-    json.dump(doc, open(f"{box}/{tag}.json", "w"), indent=2)
+def steps(node):
+    """The (first, last) line of every step in a parsed workflow or action."""
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            if key.value == "steps" and isinstance(value, yaml.SequenceNode):
+                for step in value.value:
+                    yield step.start_mark.line, step.end_mark.line
+            yield from steps(value)
+    elif isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            yield from steps(item)
+
+mentions, found = 0, []
+for top in (".github", "scripts"):
+    base = root / top
+    if not base.exists():
+        continue
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        lines = ["" if l.lstrip().startswith("#") else l for l in text.splitlines()]
+        mentions += sum(bool(JQ.search(l)) for l in lines)
+        near = set()  # the lines of every step that names jq
+        if path.suffix in (".yml", ".yaml"):
+            for first, last in steps(yaml.compose(text + "\n")):
+                # A block ends where the next token starts, so the last line
+                # belongs to the step only when the step ends inside it.
+                last = max(last, first + 1)
+                if any(JQ.search(l) for l in lines[first:last]):
+                    near.update(range(first, last))
+        elif any(JQ.search(l) for l in lines):
+            near.update(range(len(lines)))
+        for n, line in enumerate(lines):
+            judged = ACTION_REF.sub("", line)
+            what = []
+            if URL.search(judged):
+                what.append("a versioned jq URL")
+            elif VERSION.search(judged) or (n in near and INPUT.search(judged)):
+                what.append("a fixed jq version")
+            if SHA256.search(judged) and (n in near or JQ.search(judged)):
+                what.append("a hard-coded jq SHA-256")
+            for w in what:
+                found.append(f"{path.relative_to(root)}:{n + 1}: {w}: {line.strip()}")
+print("\n".join(found))
+sys.exit(1 if found else 0 if mentions else 2)
 PY
-
-mkdir "$SANDBOX/stub"
-cat > "$SANDBOX/stub/curl" <<'STUB'
-#!/usr/bin/env bash
-out="" format="" url=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -o | --output) out="$2"; shift ;;
-        -w | --write-out) format="$2"; shift ;;
-        -H | --header | --retry | --retry-delay | --retry-max-time | --connect-timeout | --max-time) shift ;;
-        https://*) url="$1" ;;
-    esac
-    shift
-done
-down() { echo "curl: (22) The requested URL returned error: 504" >&2; exit 22; }
-file="" final="$url"
-case "$url" in
-    https://api.github.com/repos/jqlang/jq/releases*)
-        [ -n "$API_UP" ] || down
-        case "${url#*/jq/releases}" in
-            /latest) file="$BOX/latest.json" ;;
-            /tags/*) file="$BOX/${url##*/}.json" ;;
-            "" | \?*) file="$BOX/list.json" ;;
-        esac ;;
-    https://github.com/jqlang/jq/releases/*)
-        [ -n "$STORAGE_UP" ] || down
-        case "${url#*/jq/releases/}" in
-            latest) file=/dev/null final="${url%/latest}/tag/$NEWEST" ;;
-            latest/download/*) file="$STORAGE_UP/$NEWEST/${url##*/}" ;;
-            download/*) file="$STORAGE_UP/${url#*/releases/download/}" ;;
-        esac ;;
-esac
-[ -n "$file" ] && [ -r "$file" ] || { echo "stub curl: 404 for $url" >&2; exit 22; }
-if [ -n "$out" ]; then cat "$file" > "$out"; else cat "$file"; fi
-[ "$format" != '%{url_effective}' ] || printf '%s' "$final"
-STUB
-printf '#!/bin/sh\necho "stub gh: this test answers curl only" >&2\nexit 1\n' > "$SANDBOX/stub/gh"
-chmod +x "$SANDBOX/stub/curl" "$SANDBOX/stub/gh"
-
-# run CASE KEPT API STORAGE -- a fresh job. KEPT is a file, or empty; API is
-# up or empty; STORAGE is the directory the release host serves, or empty.
-run() {
-    job="$SANDBOX/job-$1"
-    mkdir -p "$job/kept" "$job/temp"
-    if [ -n "$2" ]; then
-        cp "$2" "$job/kept/jq.exe"
-        # What a forger who can write the cache would leave beside it.
-        sum "$2" | tee "$job/kept/sha256" "$job/kept/jq.exe.sha256" > /dev/null
-    fi
-    : > "$job/path"; : > "$job/output"
-    PATH="$SANDBOX/stub:$PATH" BOX="$SANDBOX" NEWEST="$newest" API_UP="$3" STORAGE_UP="$4" \
-        RUNNER_TEMP="$job/temp" GITHUB_PATH="$job/path" GITHUB_OUTPUT="$job/output" \
-        bash "$INSTALLER" "$job/kept" > "$job/out" 2>&1
-    status=$?
 }
-# installed CASE FILE TAG -- FILE is the jq on PATH, and the log names TAG.
-installed() {
-    [ "$status" -eq 0 ] || { bad "$1: exit $status: $(cat "$job/out")"; return; }
-    cmp -s "$2" "$(tail -n 1 "$job/path")/jq.exe" || bad "$1: the jq on PATH is not $3"
-    grep -qF "$3" "$job/out" || bad "$1: the log does not name $3"
+
+# --- The check refuses each way of pinning, and names its line. --------------
+SHA=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+# sample FILE: a .github holding only FILE, read from stdin.
+sample() {
+    rm -rf "$work/s"
+    mkdir -p "$(dirname "$work/s/.github/$1")"
+    cat > "$work/s/.github/$1"
 }
+# refused WHERE WHAT: the sample is refused at WHERE, for WHAT and nothing else.
 refused() {
-    [ "$status" -ne 0 ] || bad "$1: the installer passed"
-    [ ! -s "$job/path" ] || bad "$1: a refused jq was put on PATH"
+    local out status=0
+    out="$(check "$work/s" 2>&1)" || status=$?
+    [ "$status" -eq 1 ] && [ "$(wc -l <<< "$out")" -eq 1 ] && [[ "$out" == ".github/$1: $2: "* ]] \
+        || fail "control: $2 at $1 was not what the check refused (exit $status): $out"
 }
-storage="$SANDBOX/storage"
+# step LINE...: a workflow with one step, whose first line is line 4.
+step() {
+    { printf 'jobs:\n  cli:\n    steps:\n'; printf '%s\n' "$@"; } | sample workflows/ci.yml
+}
 
-run fresh "" up "$storage"
-installed "nothing kept" "$new" "$newest"
-cmp -s "$new" "$job/kept/jq.exe" || bad "nothing kept: the newest jq was not kept"
+step '      - run: curl -fLO https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe'
+refused workflows/ci.yml:4 "a versioned jq URL"
+step '      - env:' '          JQ_VERSION: "1.8.2"' '        run: ./fetch'
+refused workflows/ci.yml:5 "a fixed jq version"
+step '      - run: choco install jq --version=1.7.1'
+refused workflows/ci.yml:4 "a fixed jq version"
+step '      - uses: someone/install-jq@v3' '        with:' '          version: 1.7.1'
+refused workflows/ci.yml:6 "a fixed jq version"
+step '      - run: |' '          curl -fLo jq.exe "$URL"' "          echo '$SHA *tool.exe' | sha256sum -c"
+refused workflows/ci.yml:6 "a hard-coded jq SHA-256"
+sample actions/jq/action.yml <<EOF
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        JQ_SHA256: $SHA
+      run: ./fetch
+EOF
+refused actions/jq/action.yml:6 "a hard-coded jq SHA-256"
+printf 'v=jq-1.7.1\n' | sample scripts/install-jq.sh
+refused scripts/install-jq.sh:1 "a fixed jq version"
 
-run older-kept "$old" up "$storage"
-installed "an older copy kept, and a newer release" "$new" "$newest"
-cmp -s "$new" "$job/kept/jq.exe" || bad "an older kept copy was not replaced by the newest"
+# --- It accepts the install-jq action, and a checksum that is not jq's. ------
+accepted() {
+    local out
+    out="$(check "$work/s" 2>&1)" || fail "control: $1 was refused: $out"
+}
+for ref in v0.8.0 latest '0057852bfaa89a56745cba8c7296529d2fc39830 # v0.8.0'; do
+    step '      # jq 1.7.1 had no arm64 build.' \
+        '      - name: jq, which the suite reads every report with' \
+        "        uses: antimatter-studios/rust-fs-core/.github/actions/install-jq@$ref" \
+        '      - run: jq --version' \
+        "      - run: echo '$SHA *other.exe' | sha256sum -c"
+    accepted "install-jq@$ref"
+done
 
-run older-outage "$old" up ""
-installed "an older copy kept, and the release storage down" "$old" "$older"
+# --- Reading nothing about jq is a failure, not a pass. ----------------------
+step '      - run: "true"'
+check "$work/s" > /dev/null 2>&1
+[ $? -eq 2 ] || fail "control: a tree that never mentions jq was accepted"
 
-run api-down "" "" "$storage"
-installed "the API down, and the release storage up" "$new" "$newest"
-
-run forged-outage "$SANDBOX/forged" up ""
-refused "a kept copy that only the sum beside it vouches for"
-
-run all-down "$old" "" ""
-refused "a kept copy that no host can vouch for"
-
-cp -R "$storage" "$SANDBOX/replaced"
-cp "$SANDBOX/forged" "$SANDBOX/replaced/$newest/$asset"
-run forged-download "" up "$SANDBOX/replaced"
-refused "a download that is not what its release published"
-[ ! -e "$job/kept/jq.exe" ] || bad "a download that failed its checksum was kept"
+# --- The real workflows, actions and scripts. --------------------------------
+status=0
+out="$(check "$REPO")" || status=$?
+case "$status" in
+    0) ;;
+    1) while IFS= read -r pin; do fail "$pin"; done <<< "$out" ;;
+    *) fail "the check could not read this repository's use of jq (exit $status)" ;;
+esac
 
 [ "$fails" -eq 0 ] || exit 1
-echo "PASS  the Windows CLI job uses the newest jq, checked against its publisher"
+echo "PASS  no jq version is fixed"
