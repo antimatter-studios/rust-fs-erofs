@@ -52,6 +52,130 @@ pub fn guest_kernel_read(image: &str, script: &str) -> Output {
     run(image, script, MountExpectation::Succeeds)
 }
 
+/// Mount a multi-device EROFS image read-only in the guest and run
+/// `script` against it.
+///
+/// `images[0]` is the primary device; each following entry is an extra
+/// device, in the order the image's device table names them. Every
+/// device gets its own read-only loop device, and the extras reach the
+/// kernel through repeated `device=` mount options — the order and
+/// option the kernel documents for a `mkfs.erofs --blobdev` image.
+/// `$MNT` is the mount point inside the guest; the script runs under
+/// `bash -euo pipefail` with the same output and status contract as
+/// [`guest_kernel_read`].
+#[track_caller]
+pub fn guest_kernel_read_devices(images: &[&str], script: &str) -> Output {
+    session();
+    assert!(
+        images.len() >= 2,
+        "a multi-device kernel mount needs a primary device and at least one extra device, \
+         got {}",
+        images.len()
+    );
+    for image in images {
+        assert!(
+            crate::oracle::in_guest() || std::path::Path::new(image).starts_with(repo()),
+            "the kernel oracle was given {image}, which is outside {}. The guest sees this \
+             repository and nothing else of the host.",
+            repo().display()
+        );
+    }
+
+    let run = Run::new();
+    let guest = multi_device_guest_script(images, script, &run);
+    let out = guest_shell(&guest)
+        .unwrap_or_else(|error| panic!("cannot run the kernel oracle in the guest: {error}"));
+    let Some(code) = run.code() else {
+        panic!(
+            "the kernel oracle could not run in the fs-linux-test-harness VM \
+             (the harness exited {:?}). `chore vm:status` shows the VM; `chore vm:up` \
+             boots it. The EROFS module and the loop driver are loaded by \
+             scripts/vm-setup.sh.\n{}{}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let (stdout, stderr) = run.streams();
+    let verdict = if code == 0 {
+        "mounted".to_string()
+    } else {
+        format!("FAILED, guest script exit {code}")
+    };
+    println!(
+        "[kernel vm] mount -t erofs -o ro ({} devices) {} -> {verdict}",
+        images.len(),
+        images.join(" + ")
+    );
+    Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(code << 8),
+        stdout,
+        stderr,
+    }
+}
+
+/// The guest side for [`guest_kernel_read_devices`]: stage every device
+/// on the guest's own disk, attach one read-only loop device to each,
+/// mount with the primary device and `device=` options for the rest,
+/// run the script, then unmount and detach every loop on every path.
+fn multi_device_guest_script(images: &[&str], script: &str, run: &Run) -> String {
+    let mut variables = String::new();
+    let mut setup = String::new();
+    let mut mount_options = String::new();
+    let mut detach = String::new();
+    let mut cleanup = String::new();
+    for (index, image) in images.iter().enumerate() {
+        let local = crate::oracle::in_guest()
+            && std::path::Path::new(image)
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(crate::GUEST_SCRATCH));
+        variables.push_str(&format!("loop{index}=\"\"\n"));
+        setup.push_str(&format!("img{index}={}\n", guest_quote(image)));
+        if local {
+            setup.push_str(&format!("src{index}=\"$img{index}\"\n"));
+        } else {
+            setup.push_str(&format!(
+                "cp --reflink=always -- \"$img{index}\" \"$work/images/{index}\" 2>/dev/null ||\n    \
+                 cp --sparse=always -- \"$img{index}\" \"$work/images/{index}\"\nsrc{index}=\"$work/images/{index}\"\n"
+            ));
+        }
+        setup.push_str(&format!(
+            "loop{index}=\"$(losetup --find --show --read-only -- \"$src{index}\")\"\n"
+        ));
+        cleanup.push_str(&format!(
+            "    [ -z \"$loop{index}\" ] || losetup -d \"$loop{index}\" 2>/dev/null || true\n"
+        ));
+        detach.push_str(&format!("losetup -d \"$loop{index}\"\n"));
+        if index > 0 {
+            mount_options.push_str(&format!("opts=\"$opts,device=$loop{index}\"\n"));
+        }
+    }
+    format!(
+        r#"set -euo pipefail
+mkdir -p {dir}
+work="$(mktemp -d /var/tmp/fs-erofs-kernel.XXXXXX)"
+mnt="$work/mnt"
+mkdir -p "$mnt" "$work/images"
+{variables}cleanup() {{
+    mountpoint -q "$mnt" && umount "$mnt" || true
+{cleanup}}}
+trap cleanup EXIT
+{setup}opts="ro"
+{mount_options}mount -t erofs -o "$opts" "$loop0" "$mnt"
+status=0
+MNT="$mnt" bash -euo pipefail -c {script} > {stdout} 2> {stderr} || status=$?
+umount "$mnt"
+{detach}trap - EXIT
+printf %s "$status" > {status}
+rm -rf "$work""#,
+        dir = guest_quote(&run.dir.to_string_lossy()),
+        script = guest_quote(script),
+        stdout = guest_quote(&run.stdout.to_string_lossy()),
+        stderr = guest_quote(&run.stderr.to_string_lossy()),
+        status = guest_quote(&run.status.to_string_lossy()),
+    )
+}
+
 /// Mount `image` read-only in the guest and run `script` against it if
 /// the kernel accepts the image, or say what `mount` said if it refuses.
 ///

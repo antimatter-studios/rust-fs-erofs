@@ -777,7 +777,9 @@ tasks:
       # 51 with primitive_scan_kernel.rs: inode scans against the kernel's walk.
       # 53 with layers_kernel.rs: the three layers against the kernel.
       # 54 with transplant_kernel.rs: Linux reads all five transplant shapes.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 54'
+      # 55 with layers_kernel.rs's two-device mount: the kernel reads a file
+      # spanning two devices through repeated device= mount options.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored kernel 55'
 
   test:android:
     desc: 'A real Android EROFS image, read against the kernel and fsck.erofs — needs tests/fixtures/download-android-erofs.sh first'
