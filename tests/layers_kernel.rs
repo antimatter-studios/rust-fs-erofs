@@ -15,11 +15,17 @@
 
 use crate::common::{
     build_with_mkfs_erofs, damaged_copy, dir, file, image_device, mixed_run_files, open_image_path,
+    DiskImage,
 };
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
 use fs_core::layers::{CandidateKind, FileAPI, OpenVolume, Parent, PrimitiveAPI};
 use fs_erofs::layers::ErofsVolume;
-use fs_erofs_test_support::{fill_image_region, guest_kernel_read, sha256_hex};
+use fs_erofs::primitives::inspect_superblock;
+use fs_erofs::superblock::EROFS_SUPER_OFFSET;
+use fs_erofs::{mkfs, Filesystem};
+use fs_erofs_test_support::{
+    fill_image_region, guest_kernel_read, guest_kernel_read_devices, sha256_hex,
+};
 use std::collections::BTreeMap;
 
 fn tree() -> fs_erofs::mkfs::Node<'static> {
@@ -241,4 +247,87 @@ fn a_damaged_mkfs_erofs_image_passes_the_damaged_checks_and_names_its_damage() {
             .any(|d| d.location.offset >= block && d.location.offset < block + 4096),
         "no damage reported in the destroyed block at {block}: {damage:#?}"
     );
+}
+
+/// A two-device image built by this crate's writer: a chunked file whose
+/// second chunk lives on a second device named by the device table.
+/// Mirrors the fixture `tests/layers_conformance.rs` walks, but keeps the
+/// devices as files so each can be mounted as its own loop device.
+fn two_device_image() -> (DiskImage, DiskImage, Vec<u8>) {
+    const BLOCK: u64 = 4096;
+    let first = vec![b'A'; BLOCK as usize];
+    let second = vec![b'B'; BLOCK as usize];
+    let file = mkfs::Node::ChunkedFile {
+        mode: mkfs::DEFAULT_FILE_MODE,
+        chunk_bits: 0,
+        chunks: vec![Some(first.clone()), Some(second.clone())],
+        use_indexed_format: true,
+        meta: mkfs::NodeMeta::default(),
+        xattrs: Vec::new(),
+    };
+    let primary = DiskImage::build(dir(vec![("split.bin", file)]), 12);
+    let device = primary.device();
+    let fs = Filesystem::open(device.clone()).expect("open");
+    let inode = fs.lookup_path("/split.bin").expect("lookup");
+    let sb = inspect_superblock(&*device).fields.expect("superblock");
+    let map_start = inode.body_end(&sb);
+    drop(fs);
+
+    // Add the device table to the superblock and clear the checksum bit,
+    // because these bytes are patched after the writer computed it.
+    let mut raw = primary.read(EROFS_SUPER_OFFSET, 128);
+    raw[0x08..0x0C].copy_from_slice(&0u32.to_le_bytes());
+    let incompat = u32::from_le_bytes(raw[0x50..0x54].try_into().unwrap());
+    raw[0x50..0x54].copy_from_slice(&(incompat | 0x8).to_le_bytes());
+    raw[0x56..0x58].copy_from_slice(&1u16.to_le_bytes());
+    raw[0x58..0x5A].copy_from_slice(&9u16.to_le_bytes());
+    primary.write(EROFS_SUPER_OFFSET, &raw);
+
+    // Device table slot at 9 * 128: tag "blob1", one block long.
+    let mut slot = [0u8; 128];
+    slot[..5].copy_from_slice(b"blob1");
+    slot[64..68].copy_from_slice(&1u32.to_le_bytes());
+    primary.write(9 * 128, &slot);
+
+    // Chunk 1's indexed entry names device 1 at its block 0.
+    primary.write(map_start + 8 + 2, &1u16.to_le_bytes());
+    primary.write(map_start + 8 + 4, &0u32.to_le_bytes());
+
+    let extra = DiskImage::zeros(BLOCK);
+    extra.write(0, &second);
+    let expected = [first, second].concat();
+    (primary, extra, expected)
+}
+
+#[test]
+fn the_kernel_mounts_a_two_device_image_and_reads_the_spanning_file() {
+    let (primary, extra, expected) = two_device_image();
+    let primary_path = primary.path().to_str().expect("utf-8 primary path");
+    let extra_path = extra.path().to_str().expect("utf-8 extra path");
+    let out = guest_kernel_read_devices(
+        &[primary_path, extra_path],
+        r#"printf 'kernel\t%s\n' "$(uname -srm)" >&2
+printf 'losetup\t%s\n' "$(losetup --version 2>&1 | head -n1)" >&2
+printf 'mount\t%s\n' "$(mount --version 2>&1 | head -n1)" >&2
+cat "$MNT/split.bin""#,
+    );
+    assert!(
+        out.status.success(),
+        "the kernel could not read the spanning file ({:?}):\n{}{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let versions = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        versions
+            .lines()
+            .any(|line| line.starts_with("kernel\tLinux ")),
+        "the kernel version was not recorded:\n{versions}"
+    );
+    assert_eq!(
+        out.stdout, expected,
+        "the kernel read different bytes from the file spanning both devices:\n{versions}"
+    );
+    println!("[kernel vm] multi-device oracle versions:\n{versions}");
 }
