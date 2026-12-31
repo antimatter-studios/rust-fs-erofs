@@ -12,7 +12,9 @@
 use crate::common::{dir, file, DiskImage};
 use fs_core::layers::conformance::salvage::{self, DamagedSource, Evidence, Overlay, SourceDriver};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
-use fs_core::layers::{DamageKind, Device, Extent, JoinedSource, OpenVolume, Salvage, WalkEnd};
+use fs_core::layers::{
+    DamageKind, Device, Extent, FileAPI, JoinedSource, OpenVolume, PrimitiveAPI, Salvage, WalkEnd,
+};
 use fs_core::BlockRead;
 use fs_erofs::layers::{ErofsSalvage, ErofsVolume};
 use fs_erofs::primitives::inspect_superblock;
@@ -294,4 +296,23 @@ fn a_file_spanning_two_devices_is_rebuilt_from_its_walk() {
     assert_eq!(report.unreadable().count(), 0);
     let expected = [vec![b'A'; BLOCK], vec![b'B'; BLOCK]].concat();
     assert_eq!(output, expected);
+}
+
+#[test]
+fn a_two_device_volume_joins_the_device_table_and_reads_its_file() {
+    const BLOCK: usize = 4096;
+    let (primary, extra, nid, primary_len) = two_device_image();
+    let volume = ErofsVolume::open_with_devices(primary, vec![extra]).expect("open");
+    let map = volume.devices();
+    assert_eq!(map.devices.len(), 2);
+    assert_eq!(map.devices[0].span, Extent::new(0, primary_len));
+    assert_eq!(map.devices[1].span, Extent::new(primary_len, BLOCK as u64));
+    assert_eq!(volume.source().size_bytes(), primary_len + BLOCK as u64);
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    assert_eq!(
+        volume.read_at(&nid, 0, &mut bytes).expect("read"),
+        2 * BLOCK
+    );
+    let expected = [vec![b'A'; BLOCK], vec![b'B'; BLOCK]].concat();
+    assert_eq!(bytes, expected);
 }

@@ -30,11 +30,11 @@ use std::sync::Arc;
 
 use fs_core::layers::{
     check_bounds, ApiError, Candidate, CandidateKind, CandidateState, Capabilities, ClusterLayout,
-    Damage, DamageKind, DamageReport, DirEntry, Encoding, Extent, ExtentWalk, FileAPI, Geometry,
-    HealthState, Integrity, Metadata, NodeKind, OpenVolume, Parent, ParentClaim, PrimitiveAPI,
-    Probe, Recognition, SalvageAdapter, SalvageError, ScanReport, Severity, Sink, Structure,
-    StructureRole, SuperblockCopy, Timestamp, Tree, TreeNode, VolumeAPI, VolumeHealth,
-    VolumeSupport, WalkEnd, WalkExtent,
+    Damage, DamageKind, DamageReport, Device, DeviceMap, DeviceSpan, DirEntry, Encoding, Extent,
+    ExtentWalk, FileAPI, Geometry, HealthState, Integrity, JoinedSource, Metadata, NodeKind,
+    OpenVolume, Parent, ParentClaim, PrimitiveAPI, Probe, Recognition, SalvageAdapter,
+    SalvageError, ScanReport, Severity, Sink, Structure, StructureRole, SuperblockCopy, Timestamp,
+    Tree, TreeNode, VolumeAPI, VolumeHealth, VolumeSupport, WalkEnd, WalkExtent,
 };
 use fs_core::BlockRead;
 
@@ -107,6 +107,7 @@ pub struct ErofsVolume {
     evidence: SuperblockEvidence,
     geometry: Option<primitives::Geometry>,
     filesystem: Option<Filesystem>,
+    devices: DeviceMap,
 }
 
 impl ErofsVolume {
@@ -135,14 +136,100 @@ impl ErofsVolume {
 
     fn build(source: Arc<dyn BlockRead>, filesystem: Option<Filesystem>) -> Self {
         let evidence = inspect_superblock(&*source);
+        let devices = device_map_from_source(&*source, &evidence)
+            .unwrap_or_else(|| DeviceMap::single("primary", source.size_bytes()));
         let geometry = evidence.geometry();
         Self {
             source,
             evidence,
             geometry,
             filesystem,
+            devices,
         }
     }
+
+    fn build_with_devices(
+        source: Arc<dyn BlockRead>,
+        filesystem: Option<Filesystem>,
+        devices: DeviceMap,
+    ) -> Self {
+        let evidence = inspect_superblock(&*source);
+        let geometry = evidence.geometry();
+        Self {
+            source,
+            evidence,
+            geometry,
+            filesystem,
+            devices,
+        }
+    }
+
+    /// Opens a multi-device image: the primary source plus one backing
+    /// source per extra device in the superblock's device table, in
+    /// `device_id` order. The devices are joined end to end into one
+    /// source (`JoinedSource`), primary at offset 0, each extra device at
+    /// the length its slot declares.
+    pub fn open_with_devices(
+        primary: Arc<dyn BlockRead>,
+        extras: Vec<Arc<dyn BlockRead>>,
+    ) -> Result<Self, LayerError> {
+        let filesystem = Filesystem::open_with_devices(primary.clone(), extras.clone())?;
+        let sb = crate::superblock::read(&*primary)?;
+        let slots = filesystem.read_device_table()?;
+        let block_size = sb.block_size();
+        let mut devices = Vec::with_capacity(1 + extras.len());
+        devices.push(Device::declared(
+            "primary",
+            u64::from(sb.blocks).saturating_mul(block_size),
+            primary,
+        ));
+        for (index, (slot, extra)) in slots.iter().zip(extras).enumerate() {
+            devices.push(Device::declared(
+                format!("device {}", index + 1),
+                u64::from(slot.blocks).saturating_mul(block_size),
+                extra,
+            ));
+        }
+        let joined = JoinedSource::new(devices)?;
+        let map = joined.map().clone();
+        let source: Arc<dyn BlockRead> = Arc::new(joined);
+        Ok(Self::build_with_devices(source, Some(filesystem), map))
+    }
+}
+
+/// Where the device table says each device's bytes of a joined source are.
+fn device_map_from_source(
+    source: &dyn BlockRead,
+    evidence: &SuperblockEvidence,
+) -> Option<DeviceMap> {
+    let sb = evidence.fields.as_ref()?;
+    if sb.extra_devices == 0 {
+        return Some(DeviceMap::single("primary", source.size_bytes()));
+    }
+    if !crate::superblock::is_valid_blkszbits(sb.blkszbits) {
+        return None;
+    }
+    let block_size = sb.block_size();
+    let slots = crate::superblock::read_device_table(source, sb).ok()?;
+    let mut map = DeviceMap::default();
+    let mut at = 0u64;
+    let mut push = |name: String, length: u64| -> Option<()> {
+        let span = Extent::new(at, length);
+        at = span.end()?;
+        map.devices.push(DeviceSpan::new(name, span, true));
+        Some(())
+    };
+    push(
+        "primary".into(),
+        u64::from(sb.blocks).saturating_mul(block_size),
+    )?;
+    for (index, slot) in slots.iter().enumerate() {
+        push(
+            format!("device {}", index + 1),
+            u64::from(slot.blocks).saturating_mul(block_size),
+        )?;
+    }
+    Some(map)
 }
 
 impl VolumeAPI for ErofsVolume {
@@ -315,15 +402,19 @@ impl PrimitiveAPI for ErofsVolume {
     fn adapter_with(&self, h: &ErofsHypothesis) -> Result<ErofsSalvage, SalvageError> {
         let geometry = primitives::Geometry::hypothesis(h.0, h.1, h.2, self.source.size_bytes())
             .ok_or(SalvageError::NoGeometry)?;
-        Ok(ErofsSalvage::from_hypothesis(geometry))
+        Ok(ErofsSalvage::from_hypothesis(geometry).with_devices(self.devices.clone()))
     }
 
     fn source(&self) -> &dyn BlockRead {
         &*self.source
     }
 
+    fn devices(&self) -> DeviceMap {
+        self.devices.clone()
+    }
+
     fn adapter(&self) -> Result<ErofsSalvage, SalvageError> {
-        ErofsSalvage::new(&*self.source)
+        ErofsSalvage::new_with_devices(&*self.source, self.devices.clone())
     }
 
     fn structures(&self) -> Result<Vec<Structure>, SalvageError> {
@@ -538,6 +629,7 @@ fn block_layout(geometry: &primitives::Geometry, sb: Option<&Superblock>) -> Clu
 pub struct ErofsSalvage {
     geometry: primitives::Geometry,
     superblock: Option<Superblock>,
+    devices: DeviceMap,
 }
 
 impl ErofsSalvage {
@@ -548,10 +640,26 @@ impl ErofsSalvage {
     /// [`ErofsSalvage::from_hypothesis`] takes the caller's.
     pub fn new(source: &dyn BlockRead) -> Result<Self, SalvageError> {
         let evidence = inspect_superblock(source);
+        let devices = device_map_from_source(source, &evidence)
+            .unwrap_or_else(|| DeviceMap::single("primary", source.size_bytes()));
+        Self::new_inner(source, evidence, devices)
+    }
+
+    fn new_with_devices(source: &dyn BlockRead, devices: DeviceMap) -> Result<Self, SalvageError> {
+        let evidence = inspect_superblock(source);
+        Self::new_inner(source, evidence, devices)
+    }
+
+    fn new_inner(
+        source: &dyn BlockRead,
+        evidence: SuperblockEvidence,
+        devices: DeviceMap,
+    ) -> Result<Self, SalvageError> {
         if let Some(geometry) = evidence.geometry() {
             return Ok(Self {
                 geometry,
                 superblock: evidence.fields,
+                devices,
             });
         }
         let sb = evidence.fields.ok_or(SalvageError::NoGeometry)?;
@@ -569,6 +677,7 @@ impl ErofsSalvage {
         Ok(Self {
             geometry,
             superblock: Some(sb),
+            devices,
         })
     }
 
@@ -576,9 +685,15 @@ impl ErofsSalvage {
     /// geometry the caller supplies ([`primitives::Geometry::hypothesis`]).
     pub fn from_hypothesis(geometry: primitives::Geometry) -> Self {
         Self {
+            devices: DeviceMap::single("primary", geometry.source_len),
             geometry,
             superblock: None,
         }
+    }
+
+    fn with_devices(mut self, devices: DeviceMap) -> Self {
+        self.devices = devices;
+        self
     }
 
     fn geometry_for(&self, source: &dyn BlockRead) -> primitives::Geometry {
@@ -714,7 +829,7 @@ impl SalvageAdapter for ErofsSalvage {
                         if a >= b {
                             continue;
                         }
-                        match run(p, a, b, extent.logical + (a - from), geometry.source_len) {
+                        match run(p, a, b, extent.logical + (a - from), &self.devices) {
                             Some(Some(piece)) => pieces.push(piece),
                             Some(None) => {}
                             None => {
@@ -730,7 +845,7 @@ impl SalvageAdapter for ErofsSalvage {
                     extent.logical,
                     extent.logical + extent.len,
                     extent.logical,
-                    geometry.source_len,
+                    &self.devices,
                 ) {
                     Some(piece) => piece.into_iter().collect(),
                     None => {
@@ -890,8 +1005,10 @@ impl SalvageAdapter for ErofsSalvage {
             } else {
                 let walk = walk_data(source, &geometry, self.superblock.as_ref(), &decoded);
                 for extent in &walk.extents {
+                    let mapped = self.join_extent(extent);
+                    let target = mapped.as_ref().unwrap_or(extent);
                     if let Err(finding) =
-                        read_extent(source, &geometry, self.superblock.as_ref(), nid, extent)
+                        read_extent(source, &geometry, self.superblock.as_ref(), nid, target)
                     {
                         findings.push(finding);
                     }
@@ -950,26 +1067,44 @@ fn merge(runs: Vec<WalkExtent>) -> Vec<WalkExtent> {
     out
 }
 
+/// Where `offset` of `device` sits in the joined source, and how many
+/// bytes of that device remain from there.
+fn device_span(devices: &DeviceMap, device: u16, offset: u64) -> Option<(u64, u64)> {
+    let index = usize::from(device);
+    let span = devices.devices.get(index)?.span;
+    let remaining = span.length.checked_sub(offset)?;
+    let joined = devices.joined(u32::from(device), Extent::new(offset, remaining))?;
+    Some((joined.offset, remaining))
+}
+
 /// The file bytes `from..to` of a data run, in that run's own file
 /// coordinates, placed at `file_at`: `Some(None)` for a hole, `None` when
-/// the bytes are on another device.
+/// the bytes are outside the devices the map names.
 fn run(
     p: &DataExtent,
     from: u64,
     to: u64,
     file_at: u64,
-    source_len: u64,
+    devices: &DeviceMap,
 ) -> Option<Option<WalkExtent>> {
     let len = to - from;
     let within = from - p.logical;
+    let stored_extent = |device: u16, offset: u64, length: u64| -> Option<Extent> {
+        devices.joined(u32::from(device), Extent::new(offset, length))
+    };
     match &p.source {
-        ExtentSource::Plain { device: 0, offset } | ExtentSource::Inline { offset } => Some(Some(
-            WalkExtent::stored(file_at, Extent::new(offset + within, len)),
-        )),
-        ExtentSource::Plain { .. } | ExtentSource::Pcluster { device: 1.., .. } => None,
+        ExtentSource::Plain { device, offset } => Some(Some(WalkExtent::stored(
+            file_at,
+            stored_extent(*device, offset.checked_add(within)?, len)?,
+        ))),
+        ExtentSource::Inline { offset } => Some(Some(WalkExtent::stored(
+            file_at,
+            stored_extent(0, offset.checked_add(within)?, len)?,
+        ))),
         ExtentSource::Hole => Some(None),
         ExtentSource::Fragment { .. } => None,
         ExtentSource::Pcluster {
+            device,
             offset,
             stored_len,
             algorithm,
@@ -978,29 +1113,31 @@ fn run(
             decoded_end,
             partial,
             interlaced,
-            ..
         } => {
             let skip = from - decoded_start;
+            let (joined, available) = device_span(devices, *device, *offset)?;
             if algorithm.is_none() && !interlaced {
-                return Some(Some(WalkExtent::stored(
-                    file_at,
-                    Extent::new(offset + skip, len),
-                )));
+                let at = offset.checked_add(skip)?;
+                if skip.checked_add(len)? > available {
+                    return None;
+                }
+                let joined_at = devices.joined(u32::from(*device), Extent::new(at, len))?;
+                return Some(Some(WalkExtent::stored(file_at, joined_at)));
             }
             let span = crate::fs::pcluster_span(*decoded_start, *decoded_end).ok()? as u64;
+            let stored = (*stored_len).min(available);
             let token = Pcluster {
                 algorithm: *algorithm,
                 start: *decoded_start,
                 end: *decoded_end,
-                stored_len: *stored_len,
+                stored_len: stored,
                 partial: *partial,
                 interlaced: *interlaced,
                 inline: *inline,
             };
-            let stored = (*stored_len).min(source_len.saturating_sub(*offset));
             Some(Some(WalkExtent {
                 offset: file_at,
-                source: Extent::new(*offset, stored),
+                source: Extent::new(joined, stored),
                 uninitialized: false,
                 encoded: Some(Encoding {
                     codec: token.render(),
@@ -1074,6 +1211,44 @@ impl Pcluster {
 }
 
 impl ErofsSalvage {
+    /// A primitive's data extent on the joined source: a run on an extra
+    /// device becomes a run on the primary address space at the joined
+    /// offset the device map gives it.
+    fn join_extent(&self, extent: &DataExtent) -> Option<DataExtent> {
+        match &extent.source {
+            ExtentSource::Plain { device, offset } => {
+                let joined = self
+                    .devices
+                    .joined(u32::from(*device), Extent::new(*offset, extent.len))?;
+                Some(DataExtent {
+                    logical: extent.logical,
+                    len: extent.len,
+                    source: ExtentSource::Plain {
+                        device: 0,
+                        offset: joined.offset,
+                    },
+                })
+            }
+            ExtentSource::Pcluster { device, offset, .. } => {
+                let (joined, available) = device_span(&self.devices, *device, *offset)?;
+                let mut mapped = extent.clone();
+                if let ExtentSource::Pcluster {
+                    device: d,
+                    offset: o,
+                    stored_len: s,
+                    ..
+                } = &mut mapped.source
+                {
+                    *d = 0;
+                    *o = joined;
+                    *s = (*s).min(available);
+                }
+                Some(mapped)
+            }
+            _ => Some(extent.clone()),
+        }
+    }
+
     /// The NID a candidate location names, for callers that hold only the
     /// location.
     pub fn nid_of(&self, location: Extent) -> Option<u64> {
