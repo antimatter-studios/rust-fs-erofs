@@ -79,13 +79,18 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@194332d50feb9b2ae540457b46c7a7d0cd8065ae # v0.7.1
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@95594bd352781e0429f8bf0a969a9d3f6b7147be # v0.8.0
     with:
       core-ref: latest
       toolchain: 1.95.0
       # The Windows zips, windows-x86_64 and windows-arm64, beside the
       # tarballs (#185); the cli-windows job in ci.yml tests the same zip.
       windows: true
+      # The release is created as a draft with its .crate by `publish`
+      # (rust-fs-core#674, #675); release-cli's attach job refuses to publish
+      # it until it holds that crate and every tool, so it never becomes
+      # latest before the tools are attached.
+      crate: true
 
   publish-gate:
     needs: verify-tag
@@ -102,10 +107,10 @@ jobs:
     needs: [verify-tag, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
-    # The only job with any write grant, because it is the only one that
-    # needs one: an OIDC token for crates.io trusted publishing and for
-    # signing the attestation, the attestation store, and the release the
-    # .crate is attached to.
+    # One of the two jobs holding write grants, beside the release-cli call:
+    # an OIDC token for crates.io trusted publishing and for signing the
+    # attestation, the attestation store, and the draft release the .crate
+    # is attached to before release-cli publishes it last.
     permissions:
       id-token: write
       attestations: write
@@ -195,23 +200,8 @@ jobs:
       # on this runner. The index can trail the upload by a few seconds.
       - name: the packaged crate is the one crates.io serves
         shell: bash
-        run: |
-          set -euo pipefail
-          name="$(grep -m1 '^name = ' Cargo.toml | sed 's/name = //; s/"//g')"
-          version="$(grep -m1 '^version = ' Cargo.toml | sed 's/version = //; s/"//g')"
-          crate="target/package/$name-$version.crate"
-          local_sum="$(sha256sum "$crate" | cut -d' ' -f1)"
-          remote_sum=""
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            remote_sum="$(curl -sf "https://crates.io/api/v1/crates/$name/$version" \
-              -H 'User-Agent: release-workflow' | jq -r '.version.checksum')" && break
-            sleep 6
-          done
-          if [ "$local_sum" != "$remote_sum" ]; then
-            echo "::error::$crate is sha256 $local_sum but crates.io records ${remote_sum:-nothing} for $name $version; the file here is not the published one, so it is not attested"
-            exit 1
-          fi
-          echo "$crate is the crates.io download: sha256 $local_sum"
+        # Core's release-gate.sh requires this one copy before the attest step.
+        run: bash ../rust-fs-core/scripts/crate-is-on-crates-io.sh
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -234,10 +224,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Created as a draft with its crate: release-cli's attach job
+          # publishes it only once the crate and every platform tool are
+          # attached (rust-fs-core#674, #675).
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" target/package/*.crate --clobber
 
