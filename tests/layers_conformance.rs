@@ -12,10 +12,13 @@
 use crate::common::{dir, file, DiskImage};
 use fs_core::layers::conformance::salvage::{self, DamagedSource, Evidence, Overlay, SourceDriver};
 use fs_core::layers::conformance::{check_damaged, check_healthy, Expected, Limits};
-use fs_core::layers::{DamageKind, Extent, OpenVolume};
+use fs_core::layers::{
+    DamageKind, Device, Extent, FileAPI, JoinedSource, OpenVolume, PrimitiveAPI, Salvage, WalkEnd,
+};
 use fs_core::BlockRead;
 use fs_erofs::layers::{ErofsSalvage, ErofsVolume};
 use fs_erofs::primitives::inspect_superblock;
+use fs_erofs::superblock::EROFS_SUPER_OFFSET;
 use fs_erofs::{mkfs, Filesystem, Inode};
 use std::sync::Arc;
 
@@ -209,4 +212,108 @@ fn every_damaged_volume_opened_for_salvage_passes_the_volume_and_primitive_check
         let report = check_damaged(&volume, &Limits::default());
         assert!(report.passed(), "[{}] {report}", case.name);
     }
+}
+
+/// A two-device image built by this crate's writer: a chunked file whose
+/// second chunk is moved to device 1 and named in a device table.
+fn two_device_image() -> (Arc<dyn BlockRead>, Arc<dyn BlockRead>, u64, u64) {
+    const BLOCK: u64 = 4096;
+    let first = vec![b'A'; BLOCK as usize];
+    let second = vec![b'B'; BLOCK as usize];
+    let file = mkfs::Node::ChunkedFile {
+        mode: mkfs::DEFAULT_FILE_MODE,
+        chunk_bits: 0,
+        chunks: vec![Some(first), Some(second.clone())],
+        use_indexed_format: true,
+        meta: mkfs::NodeMeta::default(),
+        xattrs: Vec::new(),
+    };
+    let primary = DiskImage::build(dir(vec![("split.bin", file)]), 12);
+    let device = primary.device();
+    let fs = Filesystem::open(device.clone()).expect("open");
+    let inode = fs.lookup_path("/split.bin").expect("lookup");
+    let sb = inspect_superblock(&*device).fields.expect("superblock");
+    let nid = inode.nid;
+    let map_start = inode.body_end(&sb);
+    drop(fs);
+
+    // The superblock gains the device table; its checksum bit is cleared
+    // because this test patches bytes after the writer computed it.
+    let mut raw = primary.read(EROFS_SUPER_OFFSET, 128);
+    raw[0x08..0x0C].copy_from_slice(&0u32.to_le_bytes());
+    let incompat = u32::from_le_bytes(raw[0x50..0x54].try_into().unwrap());
+    raw[0x50..0x54].copy_from_slice(&(incompat | 0x8).to_le_bytes());
+    raw[0x56..0x58].copy_from_slice(&1u16.to_le_bytes());
+    raw[0x58..0x5A].copy_from_slice(&9u16.to_le_bytes());
+    primary.write(EROFS_SUPER_OFFSET, &raw);
+
+    // Device table slot at 9 * 128: tag "blob1", one block long.
+    let mut slot = [0u8; 128];
+    slot[..5].copy_from_slice(b"blob1");
+    slot[64..68].copy_from_slice(&1u32.to_le_bytes());
+    primary.write(9 * 128, &slot);
+
+    // Chunk 1's indexed entry names device 1 at its block 0.
+    primary.write(map_start + 8 + 2, &1u16.to_le_bytes());
+    primary.write(map_start + 8 + 4, &0u32.to_le_bytes());
+
+    let extra = DiskImage::zeros(BLOCK);
+    extra.write(0, &second);
+    let primary_len = u64::from(sb.blocks) * BLOCK;
+    (primary.device(), extra.device(), nid, primary_len)
+}
+
+#[test]
+fn a_file_spanning_two_devices_is_rebuilt_from_its_walk() {
+    const BLOCK: usize = 4096;
+    let (primary, extra, nid, primary_len) = two_device_image();
+    let joined = JoinedSource::new(vec![
+        Device::declared("primary", primary_len, primary),
+        Device::declared("device 1", BLOCK as u64, extra),
+    ])
+    .expect("join devices");
+    let adapter = ErofsSalvage::new(&joined).expect("adapter");
+    let salvage = Salvage::new(adapter, &joined);
+    let candidates = salvage.all_candidates().expect("candidates");
+    let candidate = candidates
+        .iter()
+        .find(|c| c.detail == nid)
+        .expect("file candidate");
+    let walk = salvage.walk_extents(candidate).expect("walk");
+    assert_eq!(walk.end, WalkEnd::Complete, "{walk:?}");
+    let touched: Vec<u32> = walk
+        .sources()
+        .flat_map(|extent| joined.map().locate(extent).expect("mapped"))
+        .map(|piece| piece.device)
+        .collect();
+    assert!(
+        touched.contains(&0) && touched.contains(&1),
+        "the walk touched devices {touched:?}"
+    );
+    let mut output = Vec::new();
+    let report = salvage
+        .materialize(&walk.plan(), &mut output)
+        .expect("materialize");
+    assert_eq!(report.unreadable().count(), 0);
+    let expected = [vec![b'A'; BLOCK], vec![b'B'; BLOCK]].concat();
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn a_two_device_volume_joins_the_device_table_and_reads_its_file() {
+    const BLOCK: usize = 4096;
+    let (primary, extra, nid, primary_len) = two_device_image();
+    let volume = ErofsVolume::open_with_devices(primary, vec![extra]).expect("open");
+    let map = volume.devices();
+    assert_eq!(map.devices.len(), 2);
+    assert_eq!(map.devices[0].span, Extent::new(0, primary_len));
+    assert_eq!(map.devices[1].span, Extent::new(primary_len, BLOCK as u64));
+    assert_eq!(volume.source().size_bytes(), primary_len + BLOCK as u64);
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    assert_eq!(
+        volume.read_at(&nid, 0, &mut bytes).expect("read"),
+        2 * BLOCK
+    );
+    let expected = [vec![b'A'; BLOCK], vec![b'B'; BLOCK]].concat();
+    assert_eq!(bytes, expected);
 }
