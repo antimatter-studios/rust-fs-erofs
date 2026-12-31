@@ -257,7 +257,8 @@ fn two_device_image() -> (Arc<dyn BlockRead>, Arc<dyn BlockRead>, u64, u64) {
     primary.write(map_start + 8 + 2, &1u16.to_le_bytes());
     primary.write(map_start + 8 + 4, &0u32.to_le_bytes());
 
-    let extra = DiskImage::from_bytes(&second);
+    let extra = DiskImage::zeros(BLOCK);
+    extra.write(0, &second);
     let primary_len = u64::from(sb.blocks) * BLOCK;
     (primary.device(), extra.device(), nid, primary_len)
 }
